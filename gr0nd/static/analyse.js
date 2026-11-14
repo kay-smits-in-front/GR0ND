@@ -99,6 +99,31 @@ function leidingRegel(k) {
   return regel;
 }
 
+function grondRegels(a) {
+  if (!a) return [];
+  if (!a.eigendom) return [maak("li", { textContent: "Percelen en gemeente zijn nu niet op te vragen (PDOK niet bereikbaar)." })];
+  const gemeenten = [...new Set(a.eigendom.map((e) => e.gemeente).filter(Boolean))];
+  const regels = a.eigendom.map((e) => {
+    const kop = maak("button", { type: "button", className: "kruising-kop", textContent: `${afstandTekst(e.s_van, e.s_tot)} · ${e.perceel}` });
+    kop.addEventListener("click", () => bekijkOp((e.s_van + e.s_tot) / 2));
+    return maak("li", { className: "kruising" }, kop, maak("small", { textContent: e.tekst }));
+  });
+  const plan = gemeenten.map((g) => maak("li", { className: "kruising" }, maak("small", { textContent: `${g}: omgevingsplan en regels nagaan via Regels op de kaart (omgevingswet.overheid.nl/regels-op-de-kaart).` })));
+  return [...plan, ...regels];
+}
+
+function natuurRegels(a) {
+  if (!a) return [];
+  const gebieden = a.natuur.map((n) => maak("li", { textContent: `${afstandTekst(n.s_van, n.s_tot)} in Natura 2000: ${n.naam}. Toets en mogelijk vergunning nodig.` }));
+  for (const regel of gebieden) regel.style.color = NIVEAU_KLEUR.fout;
+  const seizoenen = a.seizoenen.map((s) => {
+    const regel = maak("li", { textContent: `${s.naam} (${s.periode})${s.nu ? ", geldt nu" : ""}: ${s.tekst}` });
+    if (s.nu) regel.style.color = NIVEAU_KLEUR.waarschuwing;
+    return regel;
+  });
+  return [...gebieden, ...seizoenen];
+}
+
 function analyseInfo(a) {
   if (!a) return "Teken eerst een tracé en kies Klaar.";
   if (a.bron !== "BGT") return "De BGT (PDOK) is nu niet bereikbaar: kruisingen zijn onbekend en het 0-zicht toont voorbeelddata.";
@@ -113,6 +138,8 @@ function toonAnalyse() {
   $("analyse-delen").replaceChildren(...(a?.delen ?? []).map(deelRegel));
   $("analyse-leidingen").replaceChildren(...(a?.leidingen ?? []).map(leidingRegel));
   $("analyse-leidingen-kop").hidden = !a?.leidingen?.length;
+  $("analyse-grond").replaceChildren(...grondRegels(a));
+  $("analyse-natuur").replaceChildren(...natuurRegels(a));
   const fouten = (a?.kruisingen ?? []).filter((k) => k.meldingen.some((m) => m.niveau === "fout")).length;
   $("analyse-teller").textContent = a?.bron === "BGT" ? `${a.kruisingen.length}${fouten ? ` · ${fouten} fout` : ""}` : "";
 }

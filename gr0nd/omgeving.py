@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 
 import numpy as np
 
-from gr0nd.kaart import VENSTER_U_M, Trace, haal_json
+from gr0nd.kaart import LOCATIESERVER, VENSTER_U_M, Trace, haal_json, wgs84_naar_rd
 
 BGT = "https://api.pdok.nl/kadaster/bgt/ogc/v1"
 RD_CRS = "http://www.opengis.net/def/crs/EPSG/0/28992"
@@ -25,6 +25,8 @@ MAX_PAGINAS = 5  # per verzoek; daarna is het gebied te druk en melden we dat
 PARALLEL = 8
 SAMENVOEG_M = 1.0  # delen van dezelfde soort die zo dicht op elkaar liggen zijn één kruising
 OPNIEUW_NA_S = 60.0  # na een mislukte poging zo lang niet opnieuw proberen
+MAX_MONSTERS = 60  # zoveel plekken langs het tracé vragen we op voor perceel en gemeente
+MONSTER_STAP_M = 25.0
 AANNAMES = "Hoogte van panden, fundering en diepte van water staan niet in de BGT: aannames."
 
 Punt = tuple[float, float]
@@ -134,23 +136,121 @@ def haal_omgeving(trace: Trace, ophalen: Ophaler = haal_json) -> list[Object]:
     return [obj for (c, _), f in uniek.items() for obj in maak_objecten(COLLECTIES[c], f)]
 
 
-_cache: dict[tuple, tuple[float, list[Object] | None]] = {}
+_cache: dict[tuple, tuple[float, object]] = {}
+
+
+def uit_cache(sleutel: tuple, maak: Callable[[], object]) -> object | None:
+    """Het resultaat van `maak` uit het geheugen; None als PDOK niet bereikbaar is.
+
+    Na een mislukte poging wordt een minuut niet opnieuw geprobeerd, zodat de app snel blijft.
+    """
+    tijd, waarde = _cache.get(sleutel, (-OPNIEUW_NA_S, None))
+    if waarde is not None or time.monotonic() - tijd < OPNIEUW_NA_S:
+        return waarde
+    try:
+        waarde = maak()
+    except (OSError, ValueError, KeyError):
+        waarde = None
+    if len(_cache) > 64:
+        _cache.pop(next(iter(_cache)))
+    _cache[sleutel] = (time.monotonic(), waarde)
+    return waarde
 
 
 def van_trace(trace: Trace, ophalen: Ophaler = haal_json) -> list[Object] | None:
-    """De omgeving van een tracé uit het geheugen of van PDOK; None als PDOK niet bereikbaar is."""
-    sleutel = trace.knikpunten
-    tijd, objecten = _cache.get(sleutel, (0.0, None))
-    if objecten is not None or time.monotonic() - tijd < OPNIEUW_NA_S:
-        return objecten
-    try:
-        objecten = haal_omgeving(trace, ophalen)
-    except (OSError, ValueError, KeyError):
-        objecten = None
-    if len(_cache) > 32:
-        _cache.pop(next(iter(_cache)))
-    _cache[sleutel] = (time.monotonic(), objecten)
+    """De BGT-objecten rond het tracé; None als PDOK niet bereikbaar is."""
+    return uit_cache(("bgt", trace.knikpunten), lambda: haal_omgeving(trace, ophalen))
+
+
+def plek_adres(x: float, y: float) -> str:
+    vraag = urlencode(
+        {
+            "X": f"{x:.1f}",
+            "Y": f"{y:.1f}",
+            "type": ["perceel", "gemeente", "waterschap"],
+            "distance": 1,
+            "rows": 6,
+            "fl": "type,weergavenaam,afstand",
+        },
+        doseq=True,
+    )
+    return f"{LOCATIESERVER}/reverse?{vraag}"
+
+
+def lees_plek(antwoord: dict) -> dict[str, str]:
+    """Perceel, gemeente en waterschap op één plek (het dichtstbijzijnde per soort)."""
+    plek = {"perceel": "", "gemeente": "", "waterschap": ""}
+    for doc in sorted(antwoord["response"]["docs"], key=lambda d: -d.get("afstand", 0.0)):
+        plek[doc["type"]] = doc["weergavenaam"]
+    return plek
+
+
+def op_openbaar(punt: Punt, objecten: list[Object] | None) -> bool | None:
+    """Ligt het punt in een weg of water uit de BGT? None als de BGT er niet is."""
+    if objecten is None:
+        return None
+    return any(
+        obj.gesloten and obj.soort in ("weg", "water") and binnen(punt, np.array(obj.punten))
+        for obj in objecten
+    )
+
+
+def haal_eigendom(trace: Trace, objecten: list[Object] | None, ophalen: Ophaler) -> list[dict]:
+    """Perceel, gemeente en waterschap op vaste afstanden langs het tracé, samengevoegd."""
+    stap = max(MONSTER_STAP_M, trace.lengte / MAX_MONSTERS)
+    afstanden = np.arange(0.0, trace.lengte, stap).tolist()
+    plekken = [trace.plek(s)[:2] for s in afstanden]
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+        gevonden = list(pool.map(lambda p: lees_plek(ophalen(plek_adres(*p))), plekken))
+    stukken: list[dict] = []
+    for s, plek, info in zip(afstanden, plekken, gevonden, strict=True):
+        info = info | {"openbaar": op_openbaar(plek, objecten)}
+        if stukken and all(stukken[-1][k] == v for k, v in info.items()):
+            continue
+        if stukken:
+            stukken[-1]["s_tot"] = round(s, 1)
+        stukken.append({"s_van": round(s, 1), "s_tot": round(trace.lengte, 1), **info})
+    return stukken
+
+
+def eigendom_langs(
+    trace: Trace, objecten: list[Object] | None, ophalen: Ophaler = haal_json
+) -> list[dict] | None:
+    """Door welke percelen en gemeenten het tracé loopt; None als PDOK niet bereikbaar is.
+
+    Bemonsterd op vaste afstanden: een perceel smaller dan de stap kan gemist worden.
+    """
+    return uit_cache(
+        ("eigendom", trace.knikpunten, objecten is None),
+        lambda: haal_eigendom(trace, objecten, ophalen),
+    )
+
+
+def gebied_objecten(features: list[dict], bron: str) -> list[Object]:
+    """Vlakken van één bron uit de projectdata (WGS84) als objecten in RD, met hun naam."""
+    objecten = []
+    for feature in features:
+        e = feature["properties"]
+        if e.get("bron") != bron:
+            continue
+        naam = next(
+            (str(e[k]) for k in ("naam", "naamN2K", "naam_n2k", "NAAM_N2K") if e.get(k)), ""
+        )
+        for gesloten, punten in ringen(feature["geometry"]):
+            if gesloten:
+                rd = tuple(wgs84_naar_rd(lon, lat) for lon, lat, *_ in punten)
+                objecten.append(Object(bron, naam, "", 0, True, rd))
     return objecten
+
+
+def natuur_langs(trace: Trace, features: list[dict]) -> list[dict]:
+    """De stukken van het tracé in een Natura 2000-gebied uit de projectdata."""
+    gevonden = ruwe_kruisingen(trace, gebied_objecten(features, "natura2000"))
+    return [
+        {"s_van": round(k["s_van"], 1), "s_tot": round(k["s_tot"], 1),
+         "naam": ", ".join(k["functies"]) or "Natura 2000-gebied"}
+        for k in gevonden
+    ]  # fmt: skip
 
 
 def binnen(punt: Punt, ring: np.ndarray) -> bool:

@@ -434,6 +434,9 @@ LAGEN_VOLGT = (
     ("Scholen", "Bron nog niet gekozen."),
     ("Stadsgebied", "PDOK heeft CBS Bevolkingskernen; laagnaam nog te controleren."),
     ("Natuurregels", "PDOK heeft Natuurnetwerk en Nationale Parken; lagen nog te controleren."),
+    ("Omgevingsplan (bestemmingsplan)",
+     "Nu per gemeente als verwijzing in de analyse; de kaartlaag volgt."),
+    ("Soorten per locatie (NDFF)", "Betaalde bron; nu algemene seizoensregels in de analyse."),
 )  # fmt: skip
 
 

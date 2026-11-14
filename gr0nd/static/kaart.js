@@ -1779,6 +1779,8 @@ function kmlKnopBijwerken() {
   const knop = $("exporteer-kml");
   knop.hidden = !projecten.open;
   if (projecten.open) knop.href = `/api/projecten/${projecten.open.id}/kml`;
+  $("exporteer-dxf").hidden = !projecten.open;
+  if (projecten.open) $("exporteer-dxf").href = `/api/projecten/${projecten.open.id}/dxf`;
 }
 
 function sluitProject() {

@@ -11,6 +11,7 @@ liggen zijn VOORBEELDDATA.
 
 import math
 from dataclasses import dataclass
+from datetime import date
 
 from pydantic import BaseModel, field_validator
 
@@ -611,3 +612,47 @@ def analyseer_trace(lengte_trace: float, kruisingen: list[dict], keuzes: list[Ke
         "profiel": diepteprofiel(lengte_trace, delen),
         "voorbeeldwaarden": "Dekking, boorhoek en boogstraal zijn voorbeeldwaarden.",
     }
+
+
+# Seizoenen: vuistregels, geen wettelijke data. Een ecoloog bepaalt wat er op de plek geldt.
+SEIZOENEN = (  # (naam, begin (maand, dag), eind (maand, dag), wat het betekent)
+    ("Broedseizoen", (3, 15), (7, 15),
+     "Geen werk aan bomen, struiken, riet of ruigte zonder controle op nesten."),
+    ("Kraamtijd vleermuizen", (5, 15), (7, 15),
+     "Gebouwen en oude bomen: verblijfplaatsen niet verstoren."),
+    ("Winterrust vleermuizen en amfibieën", (11, 1), (3, 1),
+     "Kelders, bomen, sloten en oevers: winterverblijven niet verstoren."),
+)  # fmt: skip
+
+
+def in_seizoen(dag: date, begin: tuple[int, int], eind: tuple[int, int]) -> bool:
+    """Valt de dag in de periode? De periode mag over de jaarwisseling lopen."""
+    nu = (dag.month, dag.day)
+    return begin <= nu <= eind if begin <= eind else nu >= begin or nu <= eind
+
+
+def seizoenen(dag: date) -> list[dict]:
+    """Alle seizoensregels, met of ze op deze dag gelden."""
+    return [
+        {
+            "naam": naam,
+            "periode": f"{begin[1]}-{begin[0]} tot {eind[1]}-{eind[0]}",
+            "nu": in_seizoen(dag, begin, eind),
+            "tekst": tekst,
+        }
+        for naam, begin, eind, tekst in SEIZOENEN
+    ]
+
+
+def beoordeel_eigendom(stuk: dict) -> dict:
+    """Wat er voor dit stuk tracé te regelen is aan toestemming."""
+    perceel = stuk["perceel"] or "perceel onbekend"
+    if stuk["openbaar"]:
+        tekst = "Weg of water volgens de BGT: vergunning of instemming van de beheerder nodig."
+    elif stuk["openbaar"] is None:
+        tekst = "Eigenaar nagaan bij het Kadaster; toestemming of zakelijk recht nodig."
+    else:
+        tekst = (
+            "Geen weg of water: waarschijnlijk particulier of terrein. Eigenaar nagaan (Kadaster)."
+        )
+    return stuk | {"perceel": perceel, "tekst": tekst}

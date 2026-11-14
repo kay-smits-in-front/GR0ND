@@ -6,6 +6,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import date
 from pathlib import Path
 from typing import Annotated
 
@@ -306,8 +307,17 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
             klic.beoordeel(k, ontwerp.diepte_op(k["s"], analyse["delen"]))
             for k in klic.kruisingen(trace, eigen_data(gebruiker, invoer.project_id))
         ]
-        bron = "niet beschikbaar" if objecten is None else "BGT"
-        return analyse | {"bron": bron, "leidingen": leidingen}
+        eigendom = omgeving.eigendom_langs(trace, objecten) if settings.bgt else None
+        data = projecten.lees_data(invoer.project_id) if invoer.project_id else None
+        return analyse | {
+            "bron": "niet beschikbaar" if objecten is None else "BGT",
+            "leidingen": leidingen,
+            "eigendom": None
+            if eigendom is None
+            else [ontwerp.beoordeel_eigendom(e) for e in eigendom],
+            "natuur": omgeving.natuur_langs(trace, (data or {}).get("features", [])),
+            "seizoenen": ontwerp.seizoenen(date.today()),
+        }
 
     @app.get("/api/projecten")
     def projecten_lijst(gebruiker: Ingelogd) -> list[Project]:
@@ -371,6 +381,30 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
         tekst = export.maak_kml(project.naam, project.gebied, project.trace, alle_data(project_id))
         kop = {"Content-Disposition": f'attachment; filename="{export.bestandsnaam(project.naam)}"'}
         return Response(tekst, media_type="application/vnd.google-earth.kml+xml", headers=kop)
+
+    @app.get("/api/projecten/{project_id}/dxf")
+    def project_dxf(gebruiker: Ingelogd, project_id: str) -> Response:
+        """DXF in RD voor AutoCAD: gebied, tracé, ontworpen leiding met diepte, kruisingen, data."""
+        project = projecten.zoek(gebruiker.id, project_id)
+        if project is None:
+            raise HTTPException(status_code=404, detail="Project niet gevonden.")
+        ontwerp_lijn, labels = None, None
+        if len(project.trace) >= 2:
+            trace = maak_trace([kaart.wgs84_naar_rd(lon, lat) for lon, lat in project.trace])
+            objecten = omgeving_van(trace)
+            gevonden = [] if objecten is None else omgeving.kruisingen(trace, objecten)
+            analyse = ontwerp.analyseer_trace(trace.lengte, gevonden, project.keuzes)
+            ontwerp_lijn = [(*trace.plek(s)[:2], -diepte) for s, diepte in analyse["profiel"]]
+            labels = [
+                (*trace.plek(k["s_van"])[:2], f"{k['soort']}: {k['methode']} ({k['richting']})")
+                for k in analyse["kruisingen"]
+            ]
+        tekst = export.maak_dxf(
+            project.naam, project.gebied, project.trace, ontwerp_lijn, labels, alle_data(project_id)
+        )
+        naam = export.bestandsnaam(project.naam, "dxf")
+        kop = {"Content-Disposition": f'attachment; filename="{naam}"'}
+        return Response(tekst, media_type="image/vnd.dxf", headers=kop)
 
     app.mount("/static", StaticFiles(directory=STATIC_MAP), name="static")
     return app

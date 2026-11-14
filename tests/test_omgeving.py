@@ -185,3 +185,58 @@ def test_boring_te_dicht_bij_het_begin_is_te_kort():
 @pytest.mark.parametrize("diepte", [0.5, 1.5, 3.0, 8.0])
 def test_minimale_lengte_groeit_met_de_diepte(diepte):
     assert ontwerp.boring_minimale_lengte(diepte) < ontwerp.boring_minimale_lengte(diepte + 1)
+
+
+def test_lees_plek_kiest_het_dichtstbijzijnde_per_soort():
+    antwoord = {"response": {"docs": [
+        {"type": "gemeente", "weergavenaam": "Gemeente Amsterdam", "afstand": 0.0},
+        {"type": "perceel", "weergavenaam": "Perceel Amsterdam (ASD04) F 6956", "afstand": 0.8},
+        {"type": "perceel", "weergavenaam": "Perceel Amsterdam (ASD03) E 9100", "afstand": 0.0},
+    ]}}  # fmt: skip
+
+    plek = omgeving.lees_plek(antwoord)
+
+    assert plek == {"perceel": "Perceel Amsterdam (ASD03) E 9100",
+                    "gemeente": "Gemeente Amsterdam", "waterschap": ""}  # fmt: skip
+
+
+def test_eigendom_voegt_gelijke_plekken_samen_en_kent_openbaar():
+    def ophalen(adres):
+        x = float(adres.split("X=")[1].split("&")[0])
+        perceel = "A 1" if x < 100100 else "B 2"
+        return {"response": {"docs": [{"type": "perceel", "weergavenaam": perceel, "afstand": 0}]}}
+
+    stukken = omgeving.haal_eigendom(TRACE, [WEG], ophalen)
+
+    assert [(s["s_van"], s["s_tot"], s["perceel"], s["openbaar"]) for s in stukken] == [
+        (0.0, 50.0, "A 1", False),
+        (50.0, 75.0, "A 1", True),  # monster op 50 m ligt in de rijbaan (50 tot 58 m)
+        (75.0, 100.0, "A 1", False),
+        (100.0, 200.0, "B 2", False),
+    ]
+    assert "beheerder" in ontwerp.beoordeel_eigendom(stukken[1])["tekst"]
+    assert "Kadaster" in ontwerp.beoordeel_eigendom(stukken[0])["tekst"]
+
+
+def test_natuur_langs_geeft_het_stuk_in_natura2000():
+    from gr0nd.kaart import rd_naar_wgs84
+
+    ring = [rd_naar_wgs84(x, y) for x, y in vlak("", 100120, 399900, 100160, 400100).punten]
+    feature = {"properties": {"bron": "natura2000", "naamN2K": "Veluwe"},
+               "geometry": {"type": "Polygon", "coordinates": [ring]}}  # fmt: skip
+
+    (stuk,) = omgeving.natuur_langs(TRACE, [feature])
+
+    assert stuk["naam"] == "Veluwe"
+    assert abs(stuk["s_van"] - 120) < 0.2 and abs(stuk["s_tot"] - 160) < 0.2
+
+
+def test_seizoenen_weten_of_het_nu_geldt():
+    from datetime import date
+
+    mei = {s["naam"]: s["nu"] for s in ontwerp.seizoenen(date(2026, 5, 20))}
+    januari = {s["naam"]: s["nu"] for s in ontwerp.seizoenen(date(2026, 1, 10))}
+
+    assert mei == {"Broedseizoen": True, "Kraamtijd vleermuizen": True,
+                   "Winterrust vleermuizen en amfibieën": False}  # fmt: skip
+    assert januari["Winterrust vleermuizen en amfibieën"] is True and not januari["Broedseizoen"]

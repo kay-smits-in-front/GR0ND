@@ -179,6 +179,8 @@ select {
 
 .uitklap.breed {
   width: 340px;
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
 }
 
 .werk {
@@ -680,8 +682,6 @@ a.knop:hover {
   list-style: none;
   display: grid;
   gap: 8px;
-  max-height: 40vh;
-  overflow-y: auto;
 }
 
 .kruising {
