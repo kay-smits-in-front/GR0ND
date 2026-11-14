@@ -28,9 +28,10 @@ class Bron:
     id: str
     naam: str
     categorie: str  # natuur, erfgoed of grondwater
-    soort: str  # "wfs" of "ogc_api"
+    soort: str  # "wfs", "ogc_api" of "overpass"
     url: str
     laag: str = ""  # alleen WFS: de typename
+    collecties: tuple[str, ...] = ()  # alleen OGC API: deze collecties (leeg = alle)
 
 
 BRONNEN = (
@@ -40,6 +41,11 @@ BRONNEN = (
          "https://api.pdok.nl/rce/beschermde-gebieden-cultuurhistorie/ogc/v1"),
     Bron("grondwatermonitoring", "BRO grondwatermonitoring", "grondwater", "ogc_api",
          "https://api.pdok.nl/tno/bro-grondwatermonitoring-in-samenhang-karakteristieken/ogc/v1"),
+    Bron("bgt-kast", "Kasten op straat (BGT)", "kast", "ogc_api",
+         "https://api.pdok.nl/kadaster/bgt/ogc/v1", collecties=("kast",)),
+    # OpenStreetMap (ODbL): van hoogspanningsstations (TenneT) tot trafohuisjes van netbeheerders.
+    Bron("stations", "Stations en trafo's (OpenStreetMap)", "station", "overpass",
+         "https://overpass-api.de/api/interpreter"),
 )  # fmt: skip
 
 NOG_TE_KOPPELEN = (
@@ -136,11 +142,39 @@ def zet_rd_om(geometrie: Json) -> Json:
     return {**geometrie, "coordinates": recursief(geometrie["coordinates"])}
 
 
+def overpass_adres(bron: Bron, bbox: tuple[float, float, float, float]) -> str:
+    """Alle stations (power=substation) in de omhullende; Overpass wil zuid, west, noord, oost."""
+    west, zuid, oost, noord = bbox
+    vraag = f'[out:json][timeout:20];nwr["power"="substation"]({zuid},{west},{noord},{oost});'
+    return f"{bron.url}?{urlencode({'data': vraag + f'out center tags {MAX_FEATURES};'})}"
+
+
+def station_feature(bron: Bron, element: Json) -> Json:
+    """Eén station uit OpenStreetMap als punt, met naam, beheerder, spanning en soort."""
+    plek = element.get("center") or element
+    tags = element.get("tags") or {}
+    if "lon" not in plek:
+        return {}
+    soort = tags.get("substation", "station")
+    return {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [plek["lon"], plek["lat"]]},
+        "properties": {
+            "naam": tags.get("name") or f"Station ({soort})",
+            "beheerder": tags.get("operator", "onbekend"),
+            "spanning_v": tags.get("voltage", "onbekend"),
+            "soort": soort,
+            "bron": bron.id,
+            "categorie": bron.categorie,
+        },
+    }
+
+
 def maak_feature(bron: Bron, ruw: Json, in_rd: bool) -> Json:
     geometrie = ruw.get("geometry")
-    if geometrie is None:
-        return {}
     eigenschappen = {k: v for k, v in (ruw.get("properties") or {}).items() if v is not None}
+    if geometrie is None or eigenschappen.get("eind_registratie"):  # vervallen BGT-object
+        return {}
     return {
         "type": "Feature",
         "geometry": zet_rd_om(geometrie) if in_rd else geometrie,
@@ -155,10 +189,13 @@ def features_van_bron(
     if bron.soort == "wfs":
         ruw = ophalen(wfs_adres(bron, bbox))["features"]
         resultaat = [maak_feature(bron, f, in_rd=True) for f in ruw]
+    elif bron.soort == "overpass":
+        elementen = ophalen(overpass_adres(bron, bbox))["elements"]
+        resultaat = [station_feature(bron, e) for e in elementen]
     else:
         resultaat = [
             maak_feature(bron, f, in_rd=False)
-            for collectie in collecties(bron, ophalen)
+            for collectie in bron.collecties or collecties(bron, ophalen)
             for f in ophalen(ogc_adres(bron, collectie, bbox))["features"]
         ]
     return [f for f in resultaat if f]

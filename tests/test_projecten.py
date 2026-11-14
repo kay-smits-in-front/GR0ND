@@ -111,3 +111,74 @@ def test_api_projectdata_bewaart_resultaat(tmp_path, monkeypatch) -> None:
 
     assert len(aantal) == 2
     assert client.get("/api/projecten/bestaatniet/data").status_code == 404
+
+
+def test_stations_uit_openstreetmap_worden_punten() -> None:
+    from gr0nd import projectdata
+
+    bron = next(b for b in projectdata.BRONNEN if b.id == "stations")
+    tags = {"name": "Hemweg", "operator": "TenneT", "voltage": "150000"}
+    midden = {"lon": 4.91, "lat": 52.38}
+    elementen = [
+        {"type": "node", "lon": 4.9, "lat": 52.37, "tags": tags | {"substation": "transmission"}},
+        {"type": "way", "center": midden, "tags": {"substation": "minor_distribution"}},
+        {"type": "relation"},
+    ]
+    adressen = []
+
+    def ophalen(adres):
+        adressen.append(adres)
+        return {"elements": elementen}
+
+    hemweg, trafo = projectdata.features_van_bron(bron, (4.88, 52.36, 4.92, 52.39), ophalen)
+
+    assert "52.36%2C4.88%2C52.39%2C4.92" in adressen[0]  # zuid, west, noord, oost
+    assert hemweg["properties"] | {"bron": 0, "categorie": 0} == {
+        "naam": "Hemweg", "beheerder": "TenneT", "spanning_v": "150000", "soort": "transmission",
+        "bron": 0, "categorie": 0}  # fmt: skip
+    assert trafo["properties"]["naam"] == "Station (minor_distribution)"
+    assert trafo["geometry"]["coordinates"] == [4.91, 52.38]
+
+
+def test_bgt_kasten_alleen_de_collectie_kast_en_geen_vervallen() -> None:
+    from gr0nd import projectdata
+
+    bron = next(b for b in projectdata.BRONNEN if b.id == "bgt-kast")
+    punt = {"type": "Point", "coordinates": [4.9, 52.37]}
+    adressen = []
+
+    def ophalen(adres):
+        adressen.append(adres)
+        return {"features": [
+            {"geometry": punt, "properties": {"plus_type": "elektrakast"}},
+            {"geometry": punt, "properties": {"eind_registratie": "2017-01-01"}},
+        ]}  # fmt: skip
+
+    (kast,) = projectdata.features_van_bron(bron, (4.88, 52.36, 4.92, 52.39), ophalen)
+
+    assert len(adressen) == 1 and "/collections/kast/items" in adressen[0]
+    assert kast["properties"]["plus_type"] == "elektrakast"
+
+
+def test_api_kast_plaatsen_en_verwijderen(tmp_path, monkeypatch) -> None:
+    from gr0nd import projectdata
+
+    monkeypatch.setattr(projectdata, "haal_projectdata", lambda gebied: {"features": []})
+    client = TestClient(maak_app(Settings(data_map=str(tmp_path))))
+    project = client.post("/api/projecten", json={"naam": "A", "gebied": KLEIN}).json()
+    basis = f"/api/projecten/{project['id']}"
+    plek = {"lon": 4.895, "lat": 52.375}
+
+    kast = client.post(f"{basis}/kasten", json=plek | {"type_id": "compact250"}).json()
+    fout = client.post(f"{basis}/kasten", json=plek | {"type_id": "bestaatniet"})
+    data = client.get(f"{basis}/data").json()
+    weg = client.delete(f"{basis}/kasten/{kast['properties']['id']}")
+    nogmaals = client.delete(f"{basis}/kasten/{kast['properties']['id']}")
+
+    assert kast["properties"]["naam"] == "Compactstation 250 kVA (nieuw)"
+    assert kast["properties"]["lengte_m"] == 3.0
+    assert fout.status_code == 422
+    assert [b["id"] for b in data["bronnen"]] == ["kast"] and len(data["features"]) == 1
+    assert (weg.status_code, nogmaals.status_code) == (204, 404)
+    assert client.get(f"{basis}/data").json()["features"] == []
+    assert len(client.get("/api/kasttypen").json()) == 3

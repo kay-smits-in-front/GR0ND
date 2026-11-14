@@ -656,3 +656,66 @@ def beoordeel_eigendom(stuk: dict) -> dict:
             "Geen weg of water: waarschijnlijk particulier of terrein. Eigenaar nagaan (Kadaster)."
         )
     return stuk | {"perceel": perceel, "tekst": tekst}
+
+
+# --- Kasten en stations -------------------------------------------------------------------
+@dataclass(frozen=True)
+class KastType:
+    id: str
+    naam: str
+    lengte_m: float
+    breedte_m: float
+    hoogte_m: float
+    bron: str
+
+
+KASTTYPEN = (
+    KastType("compact250", "Compactstation 250 kVA", 3.0, 1.65, 2.4, "offertetekening ZPUE"),
+    KastType("compactklein", "Klein compactstation", 2.0, 1.8, 1.7, "toelichting gemeente Schagen"),
+    KastType("verdeelkast", "Verdeelkast (voorbeeldmaat)", 1.0, 0.4, 1.2, "voorbeeld, geen bron"),
+)
+KAST_PER_ID = {kast.id: kast for kast in KASTTYPEN}
+KAST_STATUSSEN = ("bestaand", "nieuw")
+
+
+class KastIn(BaseModel):
+    """Een kast die de gebruiker plaatst: plek (lon, lat), type en of hij er al staat."""
+
+    lon: float
+    lat: float
+    type_id: str
+    status: str = "nieuw"
+
+    @field_validator("type_id")
+    @classmethod
+    def bekend_kasttype(cls, waarde: str) -> str:
+        if waarde not in KAST_PER_ID:
+            raise ValueError(f"Onbekend kasttype: {waarde}")
+        return waarde
+
+    @field_validator("status")
+    @classmethod
+    def bekende_status(cls, waarde: str) -> str:
+        if waarde not in KAST_STATUSSEN:
+            raise ValueError("Status is bestaand of nieuw.")
+        return waarde
+
+
+def kast_feature(kast: KastIn, kast_id: str) -> dict:
+    """De geplaatste kast als feature, met de maten van het type erbij."""
+    soort = KAST_PER_ID[kast.type_id]
+    return {
+        "type": "Feature",
+        "geometry": {"type": "Point", "coordinates": [kast.lon, kast.lat]},
+        "properties": {
+            "bron": "kast",
+            "categorie": "kast",
+            "id": kast_id,
+            "naam": f"{soort.naam} ({kast.status})",
+            "type_id": soort.id,
+            "status": kast.status,
+            "lengte_m": soort.lengte_m,
+            "breedte_m": soort.breedte_m,
+            "hoogte_m": soort.hoogte_m,
+        },
+    }

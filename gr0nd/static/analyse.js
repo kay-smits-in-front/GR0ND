@@ -231,9 +231,118 @@ function toonEigenData() {
   $("eigen-info").textContent = leidingen.length
     ? `${leidingen.length} KLIC-leidingen, ${aanname} zonder gemeten diepte (aanname 1,0 m).`
     : "Nog geen KLIC-levering geladen.";
+  toonKasten();
 }
 
 function bindEigenData() {
   $("laad-klic").addEventListener("change", (e) => laadBestand(e.target, "klic", (r) => `KLIC geladen: ${r.aantal} leidingen (${r.themas.join(", ")}).`));
   $("laad-sleuven").addEventListener("change", (e) => laadBestand(e.target, "proefsleuven", (r) => `${r.aantal} proefsleuven geladen.`));
+}
+
+/* ---------- kasten en stations ---------- */
+
+function eigenKasten() {
+  return (projecten.data?.features ?? []).filter((f) => f.properties.bron === "kast");
+}
+
+async function plaatsKast(lngLat) {
+  const project = projecten.open;
+  if (!project) return toon("Open of bewaar eerst een project.");
+  try {
+    await api(`/api/projecten/${project.id}/kasten`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lon: lngLat.lng, lat: lngLat.lat, type_id: $("kast-type").value, status: $("kast-status").value }),
+    });
+    await laadProjectdata(false);
+  } catch (fout) {
+    toon(fout.message);
+  }
+}
+
+async function verwijderKast(id) {
+  try {
+    await api(`/api/projecten/${projecten.open.id}/kasten/${id}`, { method: "DELETE" });
+    await laadProjectdata(false);
+  } catch (fout) {
+    toon(fout.message);
+  }
+}
+
+function toonKasten() {
+  $("kast-lijst").replaceChildren(
+    ...eigenKasten().map((f) => {
+      const weg = maak("button", { type: "button", textContent: "Verwijder" });
+      weg.addEventListener("click", () => verwijderKast(f.properties.id));
+      const maat = `${nl(f.properties.lengte_m, 1)} × ${nl(f.properties.breedte_m, 2)} × ${nl(f.properties.hoogte_m, 1)} m`;
+      return maak("li", { className: "kruising" }, maak("span", { textContent: f.properties.naam }), maak("small", { textContent: maat }), weg);
+    }),
+  );
+}
+
+function zetKastPlaatsen(aan) {
+  staat.kastPlaatsen = aan;
+  $("kast-plaats").setAttribute("aria-pressed", aan);
+  $("kast-info").textContent = aan ? "Klik op de kaart waar de kast staat of komt." : "Kies type en status en dan Plaats op kaart.";
+  kaartObj.getCanvas().style.cursor = aan ? "crosshair" : "";
+}
+
+async function bindKasten() {
+  $("kast-plaats").addEventListener("click", () => zetKastPlaatsen(!staat.kastPlaatsen));
+  try {
+    const typen = await api("/api/kasttypen");
+    $("kast-type").replaceChildren(
+      ...typen.map((k) => maak("option", { value: k.id, textContent: `${k.naam} · ${nl(k.lengte_m, 1)} × ${nl(k.breedte_m, 2)} × ${nl(k.hoogte_m, 1)} m`, title: `Maten: ${k.bron}` })),
+    );
+  } catch (fout) {
+    toon(fout.message);
+  }
+}
+
+/* Kasten en stations in het 3D-blok: eigen kasten, kasten uit de BGT en stations uit OpenStreetMap. */
+async function blokKastenTonen() {
+  const punten = (projecten.data?.features ?? []).filter((f) => ["kast", "station"].includes(f.properties.categorie) && f.geometry.type === "Point");
+  if (!punten.length) return blokWeergave.zetKasten([]);
+  const paren = punten.map((f) => f.geometry.coordinates.join(",")).join(";");
+  try {
+    const rd = (await api(`/api/rd?punten=${encodeURIComponent(paren)}`)).punten;
+    blokWeergave.zetKasten(punten.map((f, i) => ({ properties: f.properties, rd: rd[i] })));
+  } catch (fout) {
+    toon(fout.message);
+  }
+}
+
+/* ---------- tracé tekenen in het 3D-blok ---------- */
+
+const blokTekening = { punten: [] };
+
+async function blokTekenKlaar() {
+  blokWeergave.zetKlik(null);
+  const rd = blokTekening.punten;
+  if (rd.length < 2) return blokTraceToevoegen();
+  try {
+    const ll = await Promise.all(rd.map(([x, y]) => api(`/api/wgs84?x=${x}&y=${y}`)));
+    staat.trace = { ll: ll.map((p) => [p.lon, p.lat]), rd, tekenen: false };
+    wisAnalyse();
+    traceVeranderd();
+    await laadAnalyse();
+  } catch (fout) {
+    toon(fout.message);
+  }
+  blokTraceToevoegen();
+}
+
+function blokTekenen() {
+  const knop = $("blok-teken");
+  const aan = knop.getAttribute("aria-pressed") !== "true";
+  knop.setAttribute("aria-pressed", aan);
+  knop.textContent = aan ? "Klaar met tekenen" : "Teken tracé";
+  if (!aan) return blokTekenKlaar();
+  blokTekening.punten = [];
+  blokWeergave.wisTrace();
+  $("blok-info").textContent = "Klik de punten van het tracé op het maaiveld. Draaien kan tussendoor.";
+  blokWeergave.zetKlik((punt) => {
+    blokTekening.punten.push(punt.map((c) => Math.round(c * 10) / 10));
+    blokWeergave.zetTrace(blokTekening.punten, LEIDING_DIEPTE_M);
+  });
 }

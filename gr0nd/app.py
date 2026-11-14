@@ -1,6 +1,7 @@
 """GR0ND applicatie: instellingen, routes en lokale start."""
 
 import threading
+import uuid
 import webbrowser
 import zipfile
 from collections.abc import AsyncIterator
@@ -381,6 +382,26 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
         tekst = export.maak_kml(project.naam, project.gebied, project.trace, alle_data(project_id))
         kop = {"Content-Disposition": f'attachment; filename="{export.bestandsnaam(project.naam)}"'}
         return Response(tekst, media_type="application/vnd.google-earth.kml+xml", headers=kop)
+
+    @app.get("/api/kasttypen")
+    def kasttypen(_: Ingelogd) -> list[dict]:
+        return [asdict(kast) for kast in ontwerp.KASTTYPEN]
+
+    @app.post("/api/projecten/{project_id}/kasten", status_code=201)
+    def kast_plaats(gebruiker: Ingelogd, project_id: str, kast: ontwerp.KastIn) -> dict:
+        """Plaats een kast (bestaand of nieuw) in het project."""
+        kasten = [f for f in eigen_data(gebruiker, project_id) if f["properties"]["bron"] == "kast"]
+        nieuw = ontwerp.kast_feature(kast, uuid.uuid4().hex[:8])
+        vervang_eigen(gebruiker, project_id, "kast", [*kasten, nieuw])
+        return nieuw
+
+    @app.delete("/api/projecten/{project_id}/kasten/{kast_id}", status_code=204)
+    def kast_verwijder(gebruiker: Ingelogd, project_id: str, kast_id: str) -> None:
+        kasten = [f for f in eigen_data(gebruiker, project_id) if f["properties"]["bron"] == "kast"]
+        rest = [f for f in kasten if f["properties"]["id"] != kast_id]
+        if len(rest) == len(kasten):
+            raise HTTPException(status_code=404, detail="Kast niet gevonden.")
+        vervang_eigen(gebruiker, project_id, "kast", rest)
 
     @app.get("/api/projecten/{project_id}/dxf")
     def project_dxf(gebruiker: Ingelogd, project_id: str) -> Response:

@@ -80,6 +80,22 @@
           </section>
         </div>
         <div class="menu">
+          <button type="button" aria-expanded="false" aria-haspopup="true">Kasten</button>
+          <section class="uitklap breed" hidden>
+            <label for="kast-type" class="zacht">Type</label>
+            <select id="kast-type"></select>
+            <label for="kast-status" class="zacht">Staat er al of komt er</label>
+            <select id="kast-status">
+              <option value="nieuw">nieuw (komt er te staan)</option>
+              <option value="bestaand">bestaand (staat er nu)</option>
+            </select>
+            <button id="kast-plaats" type="button" aria-pressed="false">Plaats op kaart</button>
+            <p id="kast-info" class="zacht">Kies type en status en dan Plaats op kaart.</p>
+            <ul id="kast-lijst" class="analyse-lijst"></ul>
+            <p class="zacht">Kasten op straat (BGT) en stations (OpenStreetMap) staan bij Project, Data in dit gebied.</p>
+          </section>
+        </div>
+        <div class="menu">
           <button type="button" aria-expanded="false" aria-haspopup="true">
             Analyse <span id="analyse-teller" class="zacht"></span>
           </button>
@@ -147,6 +163,7 @@
           <button id="blok-snijd" type="button" aria-pressed="false">Snijd stuk uit</button>
           <button id="blok-heel" type="button" disabled>Heel gebied</button>
           <button id="blok-doorzicht" type="button" aria-pressed="false">Kijk in de grond</button>
+          <button id="blok-teken" type="button" aria-pressed="false">Teken tracé</button>
           <button id="blok-volg" type="button" aria-pressed="false" hidden>Loop door het tracé</button>
           <button id="blok-loop" type="button" aria-pressed="false" hidden>Speel af</button>
           <label for="blok-positie" class="verborgen">Positie langs het tracé</label>

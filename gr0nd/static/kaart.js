@@ -72,7 +72,7 @@ async function api(pad, opties) {
     } catch {}
     throw new Error(tekst);
   }
-  return antwoord.json();
+  return antwoord.status === 204 ? null : antwoord.json();
 }
 
 function trace() {
@@ -470,7 +470,7 @@ function bindKaart() {
     else if (gebied.tekenen) {
       gebied.punten.push([e.lngLat.lng, e.lngLat.lat]);
       gebiedBijwerken();
-    }
+    } else if (staat.kastPlaatsen) plaatsKast(e.lngLat);
   });
   kaartObj.on("dblclick", () => {
     if (staat.trace.tekenen) {
@@ -1454,6 +1454,7 @@ const LEIDING_DIEPTE_M = 1.2;
 function blokTraceToevoegen() {
   const lengte = blokWeergave.zetTrace(staat.trace.rd, staat.analyse?.profiel ?? LEIDING_DIEPTE_M);
   blokWeergave.zetLeidingen(klicLeidingen());
+  blokKastenTonen();
   const heeft = lengte > 0;
   for (const id of ["blok-volg", "blok-loop", "blok-positie", "blok-meter"]) $(id).hidden = !heeft;
   $("blok-positie").max = Math.floor(lengte);
@@ -1556,6 +1557,8 @@ async function start() {
   $("tab-zicht").addEventListener("click", openZicht);
   bindBlok();
   bindEigenData();
+  bindKasten();
+  $("blok-teken").addEventListener("click", blokTekenen);
   new ResizeObserver(() => (staat.weergave === "zicht" ? tekenZicht() : kaartObj?.resize())).observe($("vlak"));
   $("balk-info").textContent = OVERZICHT_INFO;
   try {
@@ -1597,7 +1600,7 @@ function bindMenus() {
 
 const NEDERLAND_GRENS = [[2.0, 50.3], [8.4, 54.0]];
 const projecten = { lijst: [], open: null, grens3857: null, data: null };
-const DATA_KLEUREN = { natuur: "#7fb069", erfgoed: "#b07fd0", grondwater: "#4aa3df", klic: "#c80000", proefsleuf: "#ffffff" };
+const DATA_KLEUREN = { natuur: "#7fb069", erfgoed: "#b07fd0", grondwater: "#4aa3df", klic: "#c80000", proefsleuf: "#ffffff", kast: "#ff8a3c", station: "#d8d2c4" };
 
 function middenVan(ring) {
   const lon = ring.reduce((som, p) => som + p[0], 0) / ring.length;
@@ -1803,7 +1806,7 @@ function bindProjecten() {
   $("ververs-data").addEventListener("click", () => laadProjectdata(true));
   for (const laag of ["projecten-vlak", "projecten-punt"]) {
     kaartObj.on("click", laag, (e) => {
-      if (staat.trace.tekenen || gebied.tekenen) return;
+      if (staat.trace.tekenen || gebied.tekenen || staat.kastPlaatsen) return;
       const p = projecten.lijst.find((x) => x.id === e.features[0].properties.id);
       if (p) openProject(p);
     });

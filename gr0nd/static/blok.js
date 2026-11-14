@@ -185,6 +185,7 @@ export class BlokWeergave {
     this.verschuiving = [0, 0];
     this.selectie = null;
     this.bindSelectie();
+    this.bindKlik();
     new ResizeObserver(() => this.pasMaatAan()).observe(houder);
   }
 
@@ -333,6 +334,59 @@ export class BlokWeergave {
     this.scene.add(this.leidingen);
   }
 
+  /* Kasten en stations als blokken op het maaiveld; eigen kasten op ware grootte, nieuw in oranje. */
+  zetKasten(features) {
+    this.wisGroep("kasten");
+    if (!this.blok) return;
+    const [cx, cy] = this.verschuiving;
+    const [x0, z0, x1, z1] = this.gebiedLokaal;
+    const groot = this.echt ? 1 : Math.max(this.breedte / 400, 1); // in een groot blok anders onzichtbaar
+    this.kasten = new THREE.Group();
+    for (const { properties: e, rd } of features) {
+      const [x, z] = [rd[0] - cx, -(rd[1] - cy)];
+      if (x < x0 || x > x1 || z < z0 || z > z1) continue;
+      const hoogte = (e.hoogte_m ?? 1.2) * groot * this.schaalZ;
+      const kleur = e.status === "nieuw" ? "#ff8a3c" : e.categorie === "station" ? "#d8d2c4" : "#8d949c";
+      const doos = new THREE.Mesh(
+        new THREE.BoxGeometry((e.lengte_m ?? 1) * groot, hoogte, (e.breedte_m ?? 0.5) * groot),
+        new THREE.MeshLambertMaterial({ color: kleur }),
+      );
+      doos.position.set(x, hoogte / 2, z);
+      this.kasten.add(doos);
+    }
+    this.scene.add(this.kasten);
+  }
+
+  wisGroep(naam) {
+    if (!this[naam]) return;
+    this.scene.remove(this[naam]);
+    this[naam].traverse((o) => {
+      o.geometry?.dispose();
+      o.material?.dispose();
+    });
+    this[naam] = null;
+  }
+
+  /* `bijKlik` krijgt het RD-punt [x, y] van elke klik op het maaiveld binnen het blok; null stopt. */
+  zetKlik(bijKlik) {
+    this.bijKlik = bijKlik;
+    this.renderer.domElement.style.cursor = bijKlik ? "crosshair" : "";
+  }
+
+  bindKlik() {
+    const doek = this.renderer.domElement;
+    let begin = null;
+    doek.addEventListener("pointerdown", (e) => (begin = [e.clientX, e.clientY]));
+    doek.addEventListener("pointerup", (e) => {
+      const gesleept = !begin || Math.hypot(e.clientX - begin[0], e.clientY - begin[1]) > 4;
+      const punt = !gesleept && this.bijKlik && !this.selectie && this.grondPunt(e);
+      if (!punt) return;
+      const [x0, z0, x1, z1] = this.gebiedLokaal;
+      if (punt.x < x0 || punt.x > x1 || -punt.y < z0 || -punt.y > z1) return;
+      this.bijKlik([punt.x + this.verschuiving[0], punt.y + this.verschuiving[1]]);
+    });
+  }
+
   /* Maak het maaiveld doorzichtig, zodat leidingen in de grond van bovenaf te zien zijn. */
   zetDoorzicht(aan) {
     this.doorzicht = aan;
@@ -342,13 +396,7 @@ export class BlokWeergave {
   }
 
   wisLeidingen() {
-    if (!this.leidingen) return;
-    this.scene.remove(this.leidingen);
-    this.leidingen.traverse((o) => {
-      o.geometry?.dispose();
-      o.material?.dispose();
-    });
-    this.leidingen = null;
+    this.wisGroep("leidingen");
   }
 
   wisTrace() {
@@ -429,7 +477,7 @@ export class BlokWeergave {
       const tegels = maakTegels(url, matrix, this.dracoLoader, this.camera, this.renderer, 8);
       tegels.addEventListener("load-error", (e) => {
         console.warn(`PDOK ${naam}:`, e.error?.message ?? e);
-        this.melding(`PDOK 3D ${naam} laden mislukt: ${e.error?.message ?? "onbekende fout"}. Het blok toont voorbeelddata.`);
+        this.melding(`PDOK 3D ${naam} laden mislukt (details in de console). Het blok toont voorbeelddata.`);
       });
       this.omgeving.add(tegels.group);
       return tegels;
@@ -463,6 +511,7 @@ export class BlokWeergave {
     this.wisOmgeving();
     this.wisTrace();
     this.wisLeidingen();
+    this.wisGroep("kasten");
     this.annuleerKeuze();
     if (!this.blok) return;
     this.scene.remove(this.blok);
