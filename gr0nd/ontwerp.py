@@ -408,3 +408,206 @@ def bestaande_leidingen(bovengrond: dict) -> list[Leiding]:
         for i in range(1, 4)
     ]  # fmt: skip
     return leidingen
+
+
+# --- Kruisingen en tracédelen -------------------------------------------------------------
+# Alle waarden hieronder zijn VOORBEELDWAARDEN. De beheerder (wegbeheerder, waterschap, ProRail)
+# stelt de echte eis; de engineer kan methode en diepte per kruising zelf kiezen.
+HAAKS_MIN_GRADEN = 75.0  # een kruising telt als haaks vanaf deze hoek met de rand
+GRAAF_DIEPTE_M = 1.2  # hart van de leiding bij open ontgraving
+BOOR_HOEK_GRADEN = 12.0  # intrede- en uittredehoek van een gestuurde boring
+BOOR_STRAAL_M = 60.0  # boogstraal; hangt in het echt af van de buis
+BOOR_UITLOOP_M = 5.0  # zo ver voor en na de kruising is de boring al op diepte
+WATER_DIEPTE_M = 1.5  # aanname voor de waterbodem: de BGT geeft geen diepte
+BORING, GRAVEN, OMLEGGEN = "gestuurde boring", "open ontgraving", "omleggen"
+# soort: (methode, dekking in m onder weg, waterbodem of spoor, wie de eis stelt)
+KRUISING_REGELS = {
+    "weg": (BORING, 1.5, "wegbeheerder"),
+    "water": (BORING, 2.0, "waterschap"),
+    "spoor": (BORING, 3.0, "ProRail"),
+}
+
+
+class Keuze(BaseModel):
+    """Keuze van de engineer voor de kruising op afstand s: methode en eventueel de diepte."""
+
+    s: float
+    methode: str
+    diepte: float | None = None
+
+
+def kruisingsrichting(kruising: dict) -> str:
+    """'haaks' als het tracé de rand haaks genoeg snijdt, anders 'schuin'."""
+    hoeken = [h for h in (kruising["hoek_in"], kruising["hoek_uit"]) if h is not None]
+    return "haaks" if all(h >= HAAKS_MIN_GRADEN for h in hoeken) else "schuin"
+
+
+def is_rijbaan(kruising: dict) -> bool:
+    return any(functie.startswith("rijbaan") for functie in kruising["functies"])
+
+
+def verharding_tekst(kruising: dict) -> str:
+    """Wat de verharding betekent voor het graven."""
+    soorten = ", ".join(kruising["verhardingen"]) or "onbekend"
+    if any("gesloten" in v or "asfalt" in v or "beton" in v for v in kruising["verhardingen"]):
+        return f"Verharding: {soorten}. Gesloten verharding: zagen en herstellen."
+    return f"Verharding: {soorten}. Opnemen en herstraten."
+
+
+def beoordeel_kruising(kruising: dict) -> dict:
+    """Vul een kruising aan met richting, geadviseerde methode, dekking en meldingen."""
+    soort = kruising["soort"]
+    meldingen: list[dict] = []
+
+    def melding(niveau: str, tekst: str) -> None:
+        meldingen.append({"niveau": niveau, "tekst": tekst})
+
+    methode, dekking, beheerder = KRUISING_REGELS.get(soort, (GRAVEN, 0.0, ""))
+    if soort == "pand":
+        methode = OMLEGGEN
+        melding("fout", "Het tracé loopt door een pand: leg het tracé om.")
+    elif kruising["niveau"] > 0:
+        methode = GRAVEN
+        melding("info", f"De {soort} ligt hier op een brug of viaduct: het tracé gaat eronderdoor.")
+    elif soort == "weg" and not is_rijbaan(kruising):
+        methode = GRAVEN
+        melding("info", verharding_tekst(kruising))
+    richting = kruisingsrichting(kruising)
+    if soort != "pand" and richting == "schuin":
+        hoek = min(h for h in (kruising["hoek_in"], kruising["hoek_uit"]) if h is not None)
+        melding("fout", f"Kruist {soort} schuin ({hoek:.0f}°): kruis haaks of leg parallel.")
+    if methode == BORING:
+        melding("waarschuwing", f"Toestemming en eisen van de {beheerder} nodig.")
+    return kruising | {
+        "richting": richting,
+        "methode": methode,
+        "dekking_min": dekking if methode == BORING else None,
+        "beheerder": beheerder,
+        "meldingen": meldingen,
+    }
+
+
+def pas_keuze_toe(kruising: dict, keuzes: list[Keuze]) -> dict:
+    """De keuze van de engineer gaat voor het advies; het advies blijft zichtbaar."""
+    keuze = next(
+        (k for k in keuzes if kruising["s_van"] - 0.5 <= k.s <= kruising["s_tot"] + 0.5), None
+    )
+    if keuze is None or keuze.methode not in (BORING, GRAVEN):
+        return kruising | {"advies": kruising["methode"], "gekozen": False, "diepte": None}
+    return kruising | {
+        "advies": kruising["methode"],
+        "methode": keuze.methode,
+        "gekozen": True,
+        "diepte": keuze.diepte,
+    }
+
+
+def boring_inloop(diepte: float, hoek_graden: float, straal: float) -> tuple[float, float]:
+    """Horizontale lengte van het rechte stuk en van de hele inloop tot de boring op diepte is."""
+    hoek = math.radians(hoek_graden)
+    boog_diepte = straal * (1 - math.cos(hoek))
+    if diepte <= boog_diepte:
+        return 0.0, math.sqrt(max(2 * straal * diepte - diepte**2, 0.0))
+    recht = (diepte - boog_diepte) / math.tan(hoek)
+    return recht, recht + straal * math.sin(hoek)
+
+
+def boring_minimale_lengte(
+    diepte: float, hoek_graden: float = BOOR_HOEK_GRADEN, straal: float = BOOR_STRAAL_M
+) -> float:
+    return 2 * boring_inloop(diepte, hoek_graden, straal)[1]
+
+
+def boordiepte(
+    x: float,
+    lengte: float,
+    diepte: float,
+    hoek_graden: float = BOOR_HOEK_GRADEN,
+    straal: float = BOOR_STRAAL_M,
+) -> float:
+    """Diepte van de boorlijn op afstand x vanaf het intredepunt (recht, boog, vlak, gespiegeld)."""
+    recht, inloop = boring_inloop(diepte, hoek_graden, straal)
+    x = min(x, lengte - x)
+    if x >= inloop:
+        return diepte
+    if x <= recht:
+        return x * math.tan(math.radians(hoek_graden))
+    tot_vlak = inloop - x
+    return diepte - (straal - math.sqrt(straal**2 - tot_vlak**2))
+
+
+def boring_van(kruising: dict, lengte_trace: float) -> dict:
+    """Het boordeel voor één kruising: lang genoeg om op diepte te komen, binnen het tracé."""
+    diepte = kruising.get("diepte") or (
+        (kruising["dekking_min"] or KRUISING_REGELS.get(kruising["soort"], (0, 1.5, ""))[1])
+        + (WATER_DIEPTE_M if kruising["soort"] == "water" else 0.0)
+    )
+    midden = (kruising["s_van"] + kruising["s_tot"]) / 2
+    nodig = boring_minimale_lengte(diepte) + kruising["s_tot"] - kruising["s_van"]
+    nodig += 2 * BOOR_UITLOOP_M
+    return {
+        "methode": BORING,
+        "s_van": max(0.0, midden - nodig / 2),
+        "s_tot": min(lengte_trace, midden + nodig / 2),
+        "diepte": diepte,
+        "nodig": nodig,
+    }
+
+
+def tracedelen(lengte_trace: float, kruisingen: list[dict]) -> list[dict]:
+    """Verdeel het tracé in delen met één methode: boringen rond de kruisingen, de rest graven."""
+    boringen: list[dict] = []
+    for kruising in kruisingen:
+        if kruising["methode"] != BORING:
+            continue
+        boring = boring_van(kruising, lengte_trace)
+        if boringen and boring["s_van"] <= boringen[-1]["s_tot"]:
+            vorige = boringen[-1]
+            vorige["s_tot"] = max(vorige["s_tot"], boring["s_tot"])
+            vorige["diepte"] = max(vorige["diepte"], boring["diepte"])
+            vorige["nodig"] = max(vorige["nodig"], boring["nodig"])
+        else:
+            boringen.append(boring)
+    delen, plek = [], 0.0
+    for boring in boringen:
+        if boring["s_van"] > plek:
+            delen.append({"methode": GRAVEN, "s_van": plek, "s_tot": boring["s_van"],
+                          "diepte": GRAAF_DIEPTE_M})  # fmt: skip
+        te_kort = boring["s_tot"] - boring["s_van"] < boring.pop("nodig") - 0.01
+        delen.append(boring | {"te_kort": te_kort})
+        plek = boring["s_tot"]
+    if plek < lengte_trace:
+        delen.append({"methode": GRAVEN, "s_van": plek, "s_tot": lengte_trace,
+                      "diepte": GRAAF_DIEPTE_M})  # fmt: skip
+    return [d | {"s_van": round(d["s_van"], 1), "s_tot": round(d["s_tot"], 1)} for d in delen]
+
+
+def diepte_op(s: float, delen: list[dict]) -> float:
+    """Diepte van het hart van de leiding op afstand s langs het tracé."""
+    for deel in delen:
+        if deel["s_van"] <= s <= deel["s_tot"]:
+            if deel["methode"] != BORING:
+                return deel["diepte"]
+            lengte = deel["s_tot"] - deel["s_van"]
+            return max(boordiepte(s - deel["s_van"], lengte, deel["diepte"]), GRAAF_DIEPTE_M)
+    return GRAAF_DIEPTE_M
+
+
+def diepteprofiel(lengte_trace: float, delen: list[dict]) -> list[tuple[float, float]]:
+    """De leidingdiepte langs het tracé als punten (s, diepte), fijn genoeg om te tekenen."""
+    stap = max(2.0, lengte_trace / 2000)
+    afstanden = {round(i * stap, 1) for i in range(int(lengte_trace / stap) + 1)} | {lengte_trace}
+    afstanden |= {grens for deel in delen for grens in (deel["s_van"], deel["s_tot"])}
+    return [(s, round(diepte_op(s, delen), 2)) for s in sorted(afstanden)]
+
+
+def analyseer_trace(lengte_trace: float, kruisingen: list[dict], keuzes: list[Keuze]) -> dict:
+    """Beoordeel alle kruisingen, pas de keuzes toe en verdeel het tracé in delen."""
+    beoordeeld = [pas_keuze_toe(beoordeel_kruising(k), keuzes) for k in kruisingen]
+    delen = tracedelen(lengte_trace, beoordeeld)
+    return {
+        "kruisingen": beoordeeld,
+        "delen": delen,
+        "profiel": diepteprofiel(lengte_trace, delen),
+        "voorbeeldwaarden": "Dekking, boorhoek en boogstraal zijn voorbeeldwaarden.",
+    }

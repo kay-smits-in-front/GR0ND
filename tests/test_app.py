@@ -193,3 +193,38 @@ def test_blok_vraagt_inloggen_buiten_demo() -> None:
         TestClient(maak_app(Settings(omgeving="test"))).get("/api/blok", params=gebied).status_code
         == 401
     )
+
+
+def test_trace_analyse_zonder_bgt_geeft_een_deel_open_ontgraving() -> None:
+    client = TestClient(maak_app(DEMO))
+
+    antwoord = client.post("/api/trace-analyse", json=TRACE)
+
+    assert antwoord.status_code == 200
+    data = antwoord.json()
+    assert data["bron"] == "niet beschikbaar"
+    assert data["kruisingen"] == []
+    assert [d["methode"] for d in data["delen"]] == ["open ontgraving"]
+
+
+def test_trace_analyse_met_bgt_geeft_kruisingen(monkeypatch) -> None:
+    from gr0nd import omgeving
+
+    ring = (
+        (120900, 487100),
+        (121100, 487100),
+        (121100, 487108),
+        (120900, 487108),
+        (120900, 487100),
+    )
+    weg = omgeving.Object("weg", "rijbaan lokale weg", "asfalt", 0, True, ring)
+    monkeypatch.setattr(omgeving, "van_trace", lambda trace: [weg])
+    client = TestClient(maak_app(Settings(omgeving="lokaal", bgt=True)))
+
+    data = client.post("/api/trace-analyse", json=TRACE).json()
+    profiel = client.get("/api/profiel", params=VRAAG | {"s": 104}).json()
+
+    assert data["bron"] == "BGT"
+    assert data["kruisingen"][0]["methode"] == "gestuurde boring"
+    assert profiel["bovengrond"]["bron"] == "BGT"
+    assert profiel["leidingen"] == []

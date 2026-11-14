@@ -28,6 +28,8 @@ const staat = {
   cursor: null,
   controleNr: 0,
   teller: 0,
+  analyse: null,
+  keuzes: [],
 };
 
 /* ---------- hulpfuncties ---------- */
@@ -293,6 +295,7 @@ function tekenTrace() {
 function voegTracepunt(lngLat) {
   staat.trace.ll.push([lngLat.lng, lngLat.lat]);
   staat.trace.rd = [];
+  wisAnalyse();
   traceVeranderd();
 }
 
@@ -307,6 +310,7 @@ async function rondTraceAf() {
     return toon(fout.message);
   }
   traceVeranderd();
+  laadAnalyse();
 }
 
 function startTrace() {
@@ -326,6 +330,7 @@ function laatstePuntWeg() {
   const t = staat.trace;
   t.ll.pop();
   t.rd = [];
+  wisAnalyse();
   t.tekenen = true;
   kaartObj.doubleClickZoom.disable();
   traceVeranderd();
@@ -333,6 +338,7 @@ function laatstePuntWeg() {
 
 function wisTrace() {
   staat.trace = { ll: [], rd: [], tekenen: false };
+  wisAnalyse();
   kaartObj?.doubleClickZoom.enable();
   traceVeranderd();
 }
@@ -941,7 +947,7 @@ function tekenZicht() {
   tekenHeuvels(ctx);
   tekenLagen(ctx, p);
   penseelGras(ctx, p.bovengrond);
-  penseelBomen(ctx, p.bovengrond, Math.floor(p.trace.s / 100));
+  if (p.bovengrond.bron === "voorbeelddata") penseelBomen(ctx, p.bovengrond, Math.floor(p.trace.s / 100));
   p.bovengrond.sloten.forEach((sloot) => tekenSloot(ctx, sloot));
   tekenBovengrond(ctx, p.bovengrond);
   tekenTerrein(ctx, p.bovengrond);
@@ -954,6 +960,7 @@ function tekenZicht() {
   for (const leiding of tekenvolgorde()) tekenLeiding(ctx, leiding);
   tekenMaatlijnen(ctx);
   tekenSpook(ctx);
+  tekenOntwerpdiepte(ctx);
   tekenLinialen(ctx);
 }
 
@@ -1337,10 +1344,14 @@ function bindWandel() {
   });
 }
 
+function bronTekst(bovengrond) {
+  return bovengrond.bron === "BGT" ? "bovengrond: BGT (hoogten en waterdiepte zijn aannames) · grondlagen: voorbeelddata" : "voorbeelddata";
+}
+
 function toonInfo() {
   const p = staat.profiel;
   $("balk-info").textContent =
-    `${p.zone} · grondwater ${nl(p.grondwater, 1)} m onder maaiveld · je kijkt langs het tracé naar A (azimut ${nl(p.trace.azimut, 0)}°) · voorbeelddata`;
+    `${p.zone} · grondwater ${nl(p.grondwater, 1)} m onder maaiveld · je kijkt langs het tracé naar A (azimut ${nl(p.trace.azimut, 0)}°) · ${bronTekst(p.bovengrond)}`;
 }
 
 /* ---------- weergave wisselen ---------- */
@@ -1439,7 +1450,7 @@ async function haalBlok(bbox) {
 const LEIDING_DIEPTE_M = 1.2;
 
 function blokTraceToevoegen() {
-  const lengte = blokWeergave.zetTrace(staat.trace.rd, LEIDING_DIEPTE_M);
+  const lengte = blokWeergave.zetTrace(staat.trace.rd, staat.analyse?.profiel ?? LEIDING_DIEPTE_M);
   const heeft = lengte > 0;
   for (const id of ["blok-volg", "blok-loop", "blok-positie", "blok-meter"]) $(id).hidden = !heeft;
   $("blok-positie").max = Math.floor(lengte);
@@ -1683,6 +1694,7 @@ function projectInvoer() {
     naam: $("project-naam").value.trim(),
     gebied: gebied.punten.filter((c, i, alle) => i === 0 || c.join() !== alle[i - 1].join()),
     trace: staat.trace.ll,
+    keuzes: staat.keuzes,
   };
 }
 
@@ -1747,6 +1759,8 @@ async function openProject(p) {
   kaartObj.setMaxBounds([[grens[0][0] - ruimte, grens[0][1] - ruimte], [grens[1][0] + ruimte, grens[1][1] + ruimte]]);
   kaartObj.fitBounds(grens, { padding: 60, duration: 800 });
   await herstelTrace(p.trace);
+  staat.keuzes = p.keuzes ?? [];
+  if (staat.keuzes.length) await laadAnalyse();
   toonProjecten();
   laadProjectdata(false);
 }

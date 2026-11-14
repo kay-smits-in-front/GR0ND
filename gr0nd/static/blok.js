@@ -101,6 +101,14 @@ function padLengtes(punten) {
   return lengtes;
 }
 
+/* Diepte op afstand s uit een profiel [[afstand, diepte], ...], lineair ertussen. */
+function diepteOp(profiel, s) {
+  const nr = profiel.findIndex(([afstand]) => afstand >= s);
+  if (nr <= 0) return profiel.at(nr)[1];
+  const [[s0, d0], [s1, d1]] = [profiel[nr - 1], profiel[nr]];
+  return d0 + ((d1 - d0) * (s - s0)) / Math.max(s1 - s0, 1e-6);
+}
+
 /* Buis door de punten van een lijn; elk knikpunt is een hoekpunt van de buis. */
 function bouwBuis(punten, straal, kleur) {
   const pad = new THREE.CurvePath();
@@ -283,19 +291,25 @@ export class BlokWeergave {
   }
 
   /* Tracé (RD-punten) met de leiding op `diepteM` onder maaiveld. Geeft de lengte in meters. */
-  zetTrace(rd, diepteM) {
+  /* `diepte` is één getal of een profiel [[afstand, diepte], ...] (boringen gaan dieper). */
+  zetTrace(rd, diepte) {
     this.wisTrace();
     if (!this.blok || rd.length < 2) return 0;
     const [cx, cy] = this.verschuiving;
     const breedte = this.breedte;
     const straal = this.echt ? 0.15 : Math.max(breedte * 0.0004, 0.3);
-    const maaiveld = rd.map(([x, y]) => new THREE.Vector3(x - cx, straal, -(y - cy)));
-    const leiding = maaiveld.map((p) => new THREE.Vector3(p.x, -diepteM * this.schaalZ, p.z));
+    const knikken = rd.map(([x, y]) => new THREE.Vector3(x - cx, straal, -(y - cy)));
+    this.pad = { punten: knikken, lengtes: padLengtes(knikken) };
+    const profiel = Array.isArray(diepte) ? diepte : this.pad.lengtes.map((s) => [s, diepte]);
+    const afstanden = [...profiel.map(([s]) => s), ...this.pad.lengtes]
+      .sort((a, b) => a - b)
+      .filter((s, i, alle) => i === 0 || s - alle[i - 1] > 0.01);
+    const maaiveld = afstanden.map((s) => this.plekOp(s).punt);
+    const leiding = afstanden.map((s, i) => new THREE.Vector3(maaiveld[i].x, -diepteOp(profiel, s) * this.schaalZ, maaiveld[i].z));
     this.trace = new THREE.Group();
-    this.trace.add(bouwBuis(maaiveld, straal, "#ffb454"), bouwBuis(leiding, straal * 1.3, "#ff5a3c"));
+    this.trace.add(bouwBuis(knikken, straal, "#ffb454"), bouwBuis(leiding, straal * 1.3, "#ff5a3c"));
     this.trace.add(bouwGordijn(maaiveld, leiding));
     this.scene.add(this.trace);
-    this.pad = { punten: maaiveld, lengtes: padLengtes(maaiveld) };
     return this.pad.lengtes.at(-1);
   }
 

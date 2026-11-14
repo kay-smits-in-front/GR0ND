@@ -292,8 +292,8 @@ def voorbeeld_bovengrond(seed: int) -> dict:
     }  # fmt: skip
 
 
-def dwarsprofiel(trace: Trace, s: float) -> dict:
-    """Het 0-zicht op afstand s langs het tracé: grondlagen plus voorbeeldbovengrond."""
+def dwarsprofiel(trace: Trace, s: float, bovengrond: dict | None = None) -> dict:
+    """Het 0-zicht op afstand s: grondlagen plus de bovengrond (zonder opgave: voorbeeld)."""
     if not 0 <= s <= trace.lengte:
         raise ValueError("De positie ligt buiten het tracé.")
     us = np.arange(-VENSTER_U_M, VENSTER_U_M + 1e-9, U_STAP_M)
@@ -319,7 +319,7 @@ def dwarsprofiel(trace: Trace, s: float) -> dict:
              "onderkant": onder[:, i].round(2).tolist()}
             for i, laag in enumerate(LAGEN)
         ],
-        "bovengrond": voorbeeld_bovengrond(trace.seed(s)),
+        "bovengrond": bovengrond or voorbeeld_bovengrond(trace.seed(s)),
     }  # fmt: skip
 
 

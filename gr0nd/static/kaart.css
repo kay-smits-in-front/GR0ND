@@ -658,3 +658,45 @@ a.knop:hover {
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+
+/* Analyse: kruisingen langs het tracé */
+.analyse-lijst {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
+.kruising {
+  display: grid;
+  gap: 3px;
+  padding-left: 8px;
+  border-left: 2px solid var(--lijn);
+  font-size: 12px;
+}
+
+.kruising.fout {
+  border-left-color: #ff7a5c;
+}
+
+.kruising-kop {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kruising-kop:hover,
+.kruising-kop:focus-visible {
+  text-decoration: underline;
+}
+
+.kruising small {
+  color: var(--tekst-zacht);
+}

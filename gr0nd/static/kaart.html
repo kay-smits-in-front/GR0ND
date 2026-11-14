@@ -12,6 +12,7 @@
       { "imports": { "three": "/static/vendor/three.module.min.js", "three/addons/": "/static/vendor/" } }
     </script>
     <script src="/static/penseel.js" defer></script>
+    <script src="/static/analyse.js" defer></script>
     <script src="/static/kaart.js" defer></script>
     <script type="module" src="/static/blok.js"></script>
   </head>
@@ -69,6 +70,18 @@
             </div>
             <p id="trace-info" class="zacht">Kies Teken tracé en klik de route op de kaart, ook met bochten.</p>
             <button id="open-zicht" type="button" class="hoofd" disabled>Open 0-zicht</button>
+          </section>
+        </div>
+        <div class="menu">
+          <button type="button" aria-expanded="false" aria-haspopup="true">
+            Analyse <span id="analyse-teller" class="zacht"></span>
+          </button>
+          <section class="uitklap breed" hidden>
+            <p id="analyse-info" class="zacht">Teken eerst een tracé en kies Klaar.</p>
+            <h3 class="zacht-kop">Kruisingen</h3>
+            <ul id="analyse-lijst" class="analyse-lijst"></ul>
+            <h3 class="zacht-kop">Tracédelen</h3>
+            <ul id="analyse-delen" class="volgt"></ul>
           </section>
         </div>
         <div class="menu">

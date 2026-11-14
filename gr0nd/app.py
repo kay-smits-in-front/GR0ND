@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from gr0nd import export, kaart, ontwerp, projectdata
+from gr0nd import export, kaart, omgeving, ontwerp, projectdata
 from gr0nd.database import Database
 from gr0nd.gebruikers import SESSIE_DUUR, Gebruiker, Gebruikers, Rol, Sessies
 from gr0nd.projecten import Project, Projecten, ProjectIn
@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     omgeving: str = "lokaal"
     database_url: str = ""
     data_map: str = "data"  # hier staan de projecten (voorlopig als bestand)
+    bgt: bool = True  # echte bovengrond van PDOK ophalen; uit: altijd de voorbeeldbovengrond
 
 
 class ControleIn(BaseModel):
@@ -42,6 +43,13 @@ class ControleIn(BaseModel):
     punten: list[tuple[float, float]]
     s: float
     leidingen: list[ontwerp.Leiding]
+
+
+class AnalyseIn(BaseModel):
+    """Invoer voor de tracé-analyse: het tracé en de keuzes van de engineer per kruising."""
+
+    punten: list[tuple[float, float]]
+    keuzes: list[ontwerp.Keuze] = []
 
 
 def maak_levenscyclus(settings: Settings):
@@ -122,6 +130,17 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="GR0ND", version="0.1.0", lifespan=maak_levenscyclus(settings))
     app.state.settings = settings
     projecten = Projecten(Path(settings.data_map) / "projecten.json")
+
+    def omgeving_van(trace: kaart.Trace) -> list[omgeving.Object] | None:
+        """De BGT-objecten rond het tracé, of None als die uit staan of niet bereikbaar zijn."""
+        return omgeving.van_trace(trace) if settings.bgt else None
+
+    def bovengrond_voor(trace: kaart.Trace, s: float) -> dict:
+        """Echte bovengrond uit de BGT, anders de voorbeeldbovengrond."""
+        objecten = omgeving_van(trace)
+        if objecten is None:
+            return kaart.voorbeeld_bovengrond(trace.seed(s))
+        return omgeving.bovengrond_op(trace, s, objecten)
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -224,7 +243,7 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
         """Het 0-zicht met de bibliotheek, bestaande leidingen en de checklist."""
         trace = maak_trace(lees_punten(punten))
         try:
-            antwoord = kaart.dwarsprofiel(trace, s)
+            antwoord = kaart.dwarsprofiel(trace, s, bovengrond_voor(trace, s))
         except ValueError as fout:
             raise HTTPException(status_code=400, detail=str(fout)) from fout
         bestaand = ontwerp.bestaande_leidingen(antwoord["bovengrond"])
@@ -240,7 +259,7 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
     def controle(_: Ingelogd, invoer: ControleIn) -> dict:
         """Controleer alle leidingen en geef meldingen, posities en de checklist-status."""
         trace = maak_trace(invoer.punten)
-        bovengrond = kaart.voorbeeld_bovengrond(trace.seed(invoer.s))
+        bovengrond = bovengrond_voor(trace, invoer.s)
         try:
             meldingen, posities = ontwerp.controleer(bovengrond, invoer.leidingen)
         except ValueError as fout:
@@ -252,6 +271,15 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
             "checklist": ontwerp.checklist_status(meldingen, heeft_nieuwe),
             "afstanden": ontwerp.meetlijnen(bovengrond, invoer.leidingen, posities),
         }
+
+    @app.post("/api/trace-analyse")
+    def trace_analyse(_: Ingelogd, invoer: AnalyseIn) -> dict:
+        """Wat het tracé kruist, het advies per kruising en de verdeling in boren en graven."""
+        trace = maak_trace(invoer.punten)
+        objecten = omgeving_van(trace)
+        gevonden = [] if objecten is None else omgeving.kruisingen(trace, objecten)
+        analyse = ontwerp.analyseer_trace(trace.lengte, gevonden, invoer.keuzes)
+        return analyse | {"bron": "niet beschikbaar" if objecten is None else "BGT"}
 
     @app.get("/api/projecten")
     def projecten_lijst(gebruiker: Ingelogd) -> list[Project]:
