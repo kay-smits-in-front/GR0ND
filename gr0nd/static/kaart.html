@@ -42,6 +42,12 @@
               <h3 class="zacht-kop">Data in dit gebied</h3>
               <div id="data-bronnen" class="keuzes"></div>
               <button id="ververs-data" type="button">Ververs data</button>
+              <h3 class="zacht-kop">Eigen data</h3>
+              <label for="laad-klic" class="zacht">KLIC-levering (zip of GML)</label>
+              <input id="laad-klic" type="file" accept=".zip,.xml,.gml" />
+              <label for="laad-sleuven" class="zacht">Proefsleuven (CSV: x;y;diepte;omschrijving in RD)</label>
+              <input id="laad-sleuven" type="file" accept=".csv,.txt" />
+              <p id="eigen-info" class="zacht">Nog geen KLIC-levering geladen.</p>
               <h3 class="zacht-kop">Aandachtspunten</h3>
               <ul id="data-punten" class="volgt"></ul>
               <h3 class="zacht-kop">Volgt nog</h3>
@@ -80,6 +86,8 @@
             <p id="analyse-info" class="zacht">Teken eerst een tracé en kies Klaar.</p>
             <h3 class="zacht-kop">Kruisingen</h3>
             <ul id="analyse-lijst" class="analyse-lijst"></ul>
+            <h3 id="analyse-leidingen-kop" class="zacht-kop" hidden>Bestaande leidingen (KLIC)</h3>
+            <ul id="analyse-leidingen" class="analyse-lijst"></ul>
             <h3 class="zacht-kop">Tracédelen</h3>
             <ul id="analyse-delen" class="volgt"></ul>
           </section>
@@ -133,6 +141,7 @@
         <div id="blok-gereedschap" class="blok-gereedschap" hidden>
           <button id="blok-snijd" type="button" aria-pressed="false">Snijd stuk uit</button>
           <button id="blok-heel" type="button" disabled>Heel gebied</button>
+          <button id="blok-doorzicht" type="button" aria-pressed="false">Kijk in de grond</button>
           <button id="blok-volg" type="button" aria-pressed="false" hidden>Loop door het tracé</button>
           <button id="blok-loop" type="button" aria-pressed="false" hidden>Speel af</button>
           <label for="blok-positie" class="verborgen">Positie langs het tracé</label>

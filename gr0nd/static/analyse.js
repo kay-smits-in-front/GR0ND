@@ -24,7 +24,7 @@ async function laadAnalyse() {
     staat.analyse = await api("/api/trace-analyse", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ punten: t.punten, keuzes: staat.keuzes }),
+      body: JSON.stringify({ punten: t.punten, keuzes: staat.keuzes, project_id: projecten.open?.id ?? null }),
     });
   } catch (fout) {
     staat.analyse = null;
@@ -83,6 +83,22 @@ function deelRegel(deel) {
   return regel;
 }
 
+function leidingRegel(k) {
+  const bron = k.diepte_bron === "aanname" ? "aanname" : k.diepte_bron;
+  const kop = maak("button", { type: "button", className: "kruising-kop", title: "Bekijk in het 0-zicht" });
+  kop.textContent = `${nl(k.s, 0)} m · ${k.thema} · ${nl(k.diepte, 2)} m (${bron})`;
+  kop.addEventListener("click", () => bekijkOp(k.s));
+  const regel = maak("li", { className: k.meldingen.some((m) => m.niveau === "fout") ? "kruising fout" : "kruising" }, kop);
+  regel.style.borderLeftColor = k.kleur;
+  regel.append(maak("small", { textContent: `${k.soort}, hoek ${k.hoek}°, nieuwe leiding hier op ${nl(k.ontwerpdiepte, 1)} m` }));
+  for (const m of k.meldingen) {
+    const tekst = maak("small", { textContent: m.tekst });
+    tekst.style.color = NIVEAU_KLEUR[m.niveau];
+    regel.append(tekst);
+  }
+  return regel;
+}
+
 function analyseInfo(a) {
   if (!a) return "Teken eerst een tracé en kies Klaar.";
   if (a.bron !== "BGT") return "De BGT (PDOK) is nu niet bereikbaar: kruisingen zijn onbekend en het 0-zicht toont voorbeelddata.";
@@ -95,6 +111,8 @@ function toonAnalyse() {
   $("analyse-info").textContent = analyseInfo(a);
   $("analyse-lijst").replaceChildren(...(a?.kruisingen ?? []).map(kruisingRegel));
   $("analyse-delen").replaceChildren(...(a?.delen ?? []).map(deelRegel));
+  $("analyse-leidingen").replaceChildren(...(a?.leidingen ?? []).map(leidingRegel));
+  $("analyse-leidingen-kop").hidden = !a?.leidingen?.length;
   const fouten = (a?.kruisingen ?? []).filter((k) => k.meldingen.some((m) => m.niveau === "fout")).length;
   $("analyse-teller").textContent = a?.bron === "BGT" ? `${a.kruisingen.length}${fouten ? ` · ${fouten} fout` : ""}` : "";
 }
@@ -124,4 +142,71 @@ function tekenOntwerpdiepte(ctx) {
   ctx.stroke();
   ctx.restore();
   pil(ctx, `ontwerp: ${deel?.methode ?? "leiding"}, ${nl(diepte, 1)} m`, zx(0), y - 14, "#ff5a3c");
+}
+
+/* ---------- eigen data: KLIC-levering en proefsleuven ---------- */
+
+function klicLeidingen() {
+  return (projecten.data?.features ?? []).filter((f) => f.properties.bron === "klic");
+}
+
+/* Bestaande leidingen uit KLIC in het 0-zicht: stip op (u, diepte) met de vrije ruimte van 0,5 m. */
+function tekenKlic(ctx) {
+  for (const k of staat.profiel?.klic ?? []) {
+    const [x, y] = [zx(k.u), zy(k.diepte)];
+    const tekst = `${k.thema} ${nl(k.diepte, 2)} m${k.diepte_bron === "aanname" ? " (aanname)" : ""}`;
+    if (k.dwars) {
+      ctx.strokeStyle = k.kleur;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(zicht.w, y);
+      ctx.stroke();
+      pil(ctx, `kruist hier: ${tekst}`, zx(-12), y - 14, k.kleur);
+      continue;
+    }
+    ctx.beginPath();
+    ctx.arc(x, y, 0.5 * zicht.pm, 0, Math.PI * 2);
+    ctx.setLineDash([3, 3]);
+    ctx.strokeStyle = k.kleur;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(x, y, Math.max(4, 0.08 * zicht.pm), 0, Math.PI * 2);
+    ctx.fillStyle = k.kleur;
+    ctx.fill();
+    ctx.strokeStyle = "#0e1216";
+    ctx.stroke();
+    pil(ctx, tekst, x, y + 0.5 * zicht.pm + 12, k.kleur);
+  }
+}
+
+async function laadBestand(invoer, pad, klaar) {
+  const project = projecten.open;
+  const bestand = invoer.files[0];
+  invoer.value = "";
+  if (!project || !bestand) return;
+  const formulier = new FormData();
+  formulier.append("bestand", bestand);
+  try {
+    toon(klaar(await api(`/api/projecten/${project.id}/${pad}`, { method: "POST", body: formulier })));
+    await laadProjectdata(false);
+    await laadAnalyse();
+  } catch (fout) {
+    toon(fout.message);
+  }
+}
+
+function toonEigenData() {
+  const leidingen = klicLeidingen();
+  const aanname = leidingen.filter((f) => f.properties.diepte_bron === "aanname").length;
+  $("eigen-info").textContent = leidingen.length
+    ? `${leidingen.length} KLIC-leidingen, ${aanname} zonder gemeten diepte (aanname 1,0 m).`
+    : "Nog geen KLIC-levering geladen.";
+}
+
+function bindEigenData() {
+  $("laad-klic").addEventListener("change", (e) => laadBestand(e.target, "klic", (r) => `KLIC geladen: ${r.aantal} leidingen (${r.themas.join(", ")}).`));
+  $("laad-sleuven").addEventListener("change", (e) => laadBestand(e.target, "proefsleuven", (r) => `${r.aantal} proefsleuven geladen.`));
 }

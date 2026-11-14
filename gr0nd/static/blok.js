@@ -205,6 +205,7 @@ export class BlokWeergave {
     for (const naam of Object.keys(ZIJDEN_SCHADUW)) this.blok.add(bouwZijde(data, naam, this.schaalZ));
     this.bovenvlak = bouwBovenvlak(data);
     this.blok.add(this.bovenvlak);
+    this.zetDoorzicht(this.doorzicht ?? false);
     this.scene.add(this.blok);
     this.scene.background = new THREE.Color("#12303a");
     const midden = new THREE.Vector3((x0 + x1) / 2, (-data.diepte * this.schaalZ) / 2.4, -(y0 + y1) / 2);
@@ -311,6 +312,43 @@ export class BlokWeergave {
     this.trace.add(bouwGordijn(maaiveld, leiding));
     this.scene.add(this.trace);
     return this.pad.lengtes.at(-1);
+  }
+
+  /* Bestaande leidingen (KLIC) als buizen op hun diepte; zonder gemeten diepte op de aanname. */
+  zetLeidingen(features, aannameM = 1.0) {
+    this.wisLeidingen();
+    if (!this.blok) return;
+    const [cx, cy] = this.verschuiving;
+    const [x0, z0, x1, z1] = this.gebiedLokaal;
+    const straal = this.echt ? 0.15 : Math.max(this.breedte * 0.0005, 0.3);
+    this.leidingen = new THREE.Group();
+    for (const { properties: e } of features) {
+      const y = -(e.diepte ?? aannameM) * this.schaalZ;
+      // shortcut: alleen punten binnen het blok, lijnen worden niet op de rand afgeknipt
+      const punten = e.rd
+        .map(([x, rdY]) => new THREE.Vector3(x - cx, y, -(rdY - cy)))
+        .filter((p) => p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1);
+      if (punten.length > 1) this.leidingen.add(bouwBuis(punten, straal, e.kleur));
+    }
+    this.scene.add(this.leidingen);
+  }
+
+  /* Maak het maaiveld doorzichtig, zodat leidingen in de grond van bovenaf te zien zijn. */
+  zetDoorzicht(aan) {
+    this.doorzicht = aan;
+    const materiaal = this.bovenvlak?.material;
+    if (materiaal) Object.assign(materiaal, { transparent: aan, opacity: aan ? 0.2 : 1, depthWrite: !aan, needsUpdate: true });
+    if (this.tegels) this.tegels[0].group.visible = !aan; // het echte terrein (PDOK) dekt de grond af
+  }
+
+  wisLeidingen() {
+    if (!this.leidingen) return;
+    this.scene.remove(this.leidingen);
+    this.leidingen.traverse((o) => {
+      o.geometry?.dispose();
+      o.material?.dispose();
+    });
+    this.leidingen = null;
   }
 
   wisTrace() {
@@ -424,6 +462,7 @@ export class BlokWeergave {
   leegmaken() {
     this.wisOmgeving();
     this.wisTrace();
+    this.wisLeidingen();
     this.annuleerKeuze();
     if (!this.blok) return;
     this.scene.remove(this.blok);

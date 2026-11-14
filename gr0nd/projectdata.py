@@ -193,5 +193,21 @@ def haal_projectdata(
     }
 
 
+EIGEN_BRONNEN = {"klic": "KLIC-levering", "proefsleuf": "Proefsleuven", "kast": "Kasten"}
+
+
+def met_eigen(data: Json, eigen: list[Json]) -> Json:
+    """Voeg wat de gebruiker zelf inlaadde (KLIC, proefsleuven, kasten) toe aan de projectdata."""
+    bronnen = [
+        {"id": id_, "naam": naam, "categorie": id_, "status": "ok", "aantal": aantal}
+        for id_, naam in EIGEN_BRONNEN.items()
+        if (aantal := sum(f["properties"]["bron"] == id_ for f in eigen))
+    ]
+    return data | {
+        "bronnen": data.get("bronnen", []) + bronnen,
+        "features": data.get("features", []) + eigen,
+    }
+
+
 def naar_json(data: Json) -> str:
     return json.dumps(data, ensure_ascii=False)

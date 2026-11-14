@@ -49,6 +49,20 @@ body.app {
   gap: 4px;
 }
 
+.tabs,
+.menus {
+  flex-shrink: 0;
+}
+
+.tabs button,
+.menu > button {
+  white-space: nowrap;
+}
+
+.balk-info {
+  min-width: 0;
+}
+
 .balk-info {
   margin: 0 0 0 auto;
   font-size: 11px;

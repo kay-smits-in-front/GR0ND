@@ -117,16 +117,20 @@ class Projecten:
         self._schrijf(alles)
         return True
 
-    def data_pad(self, project_id: str) -> Path:
-        return self.pad.parent / "projectdata" / f"{project_id}.json"
+    def data_pad(self, project_id: str, soort: str = "") -> Path:
+        return self.pad.parent / "projectdata" / f"{project_id}{soort}.json"
 
-    def lees_data(self, project_id: str) -> dict | None:
-        """De eerder opgehaalde projectdata, of None als die er nog niet is."""
-        pad = self.data_pad(project_id)
+    def lees_data(self, project_id: str, soort: str = "") -> dict | None:
+        """De eerder opgehaalde projectdata, of None als die er nog niet is.
+
+        Zonder soort is het de opgehaalde open data; met "-eigen" wat de gebruiker zelf
+        inlaadde (KLIC, proefsleuven, kasten). Die twee staan los, zodat verversen niets wist.
+        """
+        pad = self.data_pad(project_id, soort)
         return json.loads(pad.read_text(encoding="utf-8")) if pad.exists() else None
 
-    def bewaar_data(self, project_id: str, data: dict) -> None:
-        pad = self.data_pad(project_id)
+    def bewaar_data(self, project_id: str, data: dict, soort: str = "") -> None:
+        pad = self.data_pad(project_id, soort)
         pad.parent.mkdir(parents=True, exist_ok=True)
         pad.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 

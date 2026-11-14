@@ -2,6 +2,7 @@
 
 import threading
 import webbrowser
+import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -9,13 +10,13 @@ from pathlib import Path
 from typing import Annotated
 
 import uvicorn
-from fastapi import Depends, FastAPI, Form, HTTPException, Request
+from fastapi import Depends, FastAPI, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from gr0nd import export, kaart, omgeving, ontwerp, projectdata
+from gr0nd import export, kaart, klic, omgeving, ontwerp, projectdata
 from gr0nd.database import Database
 from gr0nd.gebruikers import SESSIE_DUUR, Gebruiker, Gebruikers, Rol, Sessies
 from gr0nd.projecten import Project, Projecten, ProjectIn
@@ -50,6 +51,7 @@ class AnalyseIn(BaseModel):
 
     punten: list[tuple[float, float]]
     keuzes: list[ontwerp.Keuze] = []
+    project_id: str | None = None  # met project: ook de ingeladen KLIC-leidingen toetsen
 
 
 def maak_levenscyclus(settings: Settings):
@@ -141,6 +143,24 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
         if objecten is None:
             return kaart.voorbeeld_bovengrond(trace.seed(s))
         return omgeving.bovengrond_op(trace, s, objecten)
+
+    def eigen_data(gebruiker: Gebruiker, project_id: str | None) -> list[dict]:
+        """Wat de gebruiker zelf inlaadde (KLIC, proefsleuven, kasten); 404 zonder project."""
+        if project_id is None:
+            return []
+        if projecten.zoek(gebruiker.id, project_id) is None:
+            raise HTTPException(status_code=404, detail="Project niet gevonden.")
+        return (projecten.lees_data(project_id, "-eigen") or {"features": []})["features"]
+
+    def alle_data(project_id: str) -> dict:
+        """Opgehaalde en zelf ingeladen data samen, voor de export."""
+        data = projecten.lees_data(project_id) or {"bronnen": [], "features": []}
+        eigen = (projecten.lees_data(project_id, "-eigen") or {"features": []})["features"]
+        return projectdata.met_eigen(data, eigen)
+
+    def vervang_eigen(gebruiker: Gebruiker, project_id: str, bron: str, nieuw: list[dict]) -> None:
+        features = klic.vervang(eigen_data(gebruiker, project_id), bron, nieuw)
+        projecten.bewaar_data(project_id, {"features": features}, "-eigen")
 
     @app.get("/health")
     def health() -> dict[str, str]:
@@ -239,7 +259,9 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(fout)) from fout
 
     @app.get("/api/profiel")
-    def profiel(_: Ingelogd, punten: str, s: float = 0.0) -> dict:
+    def profiel(
+        gebruiker: Ingelogd, punten: str, s: float = 0.0, project_id: str | None = None
+    ) -> dict:
         """Het 0-zicht met de bibliotheek, bestaande leidingen en de checklist."""
         trace = maak_trace(lees_punten(punten))
         try:
@@ -253,6 +275,7 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
             "leidingen": [leiding.model_dump() for leiding in bestaand],
             "posities": posities_json(posities),
             "checklist": [asdict(punt) for punt in ontwerp.CHECKLIST],
+            "klic": klic.in_profiel(trace, s, eigen_data(gebruiker, project_id)),
         }
 
     @app.post("/api/controle")
@@ -273,13 +296,18 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
         }
 
     @app.post("/api/trace-analyse")
-    def trace_analyse(_: Ingelogd, invoer: AnalyseIn) -> dict:
+    def trace_analyse(gebruiker: Ingelogd, invoer: AnalyseIn) -> dict:
         """Wat het tracé kruist, het advies per kruising en de verdeling in boren en graven."""
         trace = maak_trace(invoer.punten)
         objecten = omgeving_van(trace)
         gevonden = [] if objecten is None else omgeving.kruisingen(trace, objecten)
         analyse = ontwerp.analyseer_trace(trace.lengte, gevonden, invoer.keuzes)
-        return analyse | {"bron": "niet beschikbaar" if objecten is None else "BGT"}
+        leidingen = [
+            klic.beoordeel(k, ontwerp.diepte_op(k["s"], analyse["delen"]))
+            for k in klic.kruisingen(trace, eigen_data(gebruiker, invoer.project_id))
+        ]
+        bron = "niet beschikbaar" if objecten is None else "BGT"
+        return analyse | {"bron": bron, "leidingen": leidingen}
 
     @app.get("/api/projecten")
     def projecten_lijst(gebruiker: Ingelogd) -> list[Project]:
@@ -310,16 +338,37 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
         if data is None:
             data = projectdata.haal_projectdata(project.gebied)
             projecten.bewaar_data(project_id, data)
-        return data
+        return projectdata.met_eigen(data, eigen_data(gebruiker, project_id))
+
+    @app.post("/api/projecten/{project_id}/klic")
+    async def project_klic(gebruiker: Ingelogd, project_id: str, bestand: UploadFile) -> dict:
+        """Laad een KLIC-levering (zip of GML) in het project; vervangt een eerdere levering."""
+        try:
+            leidingen = klic.lees_klic(await bestand.read(klic.MAX_BYTES + 1))
+        except (ValueError, zipfile.BadZipFile) as fout:
+            raise HTTPException(status_code=422, detail=str(fout)) from fout
+        vervang_eigen(gebruiker, project_id, "klic", leidingen)
+        themas = sorted({f["properties"]["thema"] for f in leidingen})
+        return {"aantal": len(leidingen), "themas": themas}
+
+    @app.post("/api/projecten/{project_id}/proefsleuven")
+    async def project_proefsleuven(
+        gebruiker: Ingelogd, project_id: str, bestand: UploadFile
+    ) -> dict:
+        """Laad proefsleuven (CSV: x;y;diepte;omschrijving in RD); corrigeert de KLIC-diepte."""
+        try:
+            sleuven = klic.lees_proefsleuven((await bestand.read(1_000_000)).decode("utf-8-sig"))
+        except ValueError as fout:
+            raise HTTPException(status_code=422, detail=str(fout)) from fout
+        vervang_eigen(gebruiker, project_id, "proefsleuf", sleuven)
+        return {"aantal": len(sleuven)}
 
     @app.get("/api/projecten/{project_id}/kml")
     def project_kml(gebruiker: Ingelogd, project_id: str) -> Response:
         project = projecten.zoek(gebruiker.id, project_id)
         if project is None:
             raise HTTPException(status_code=404, detail="Project niet gevonden.")
-        tekst = export.maak_kml(
-            project.naam, project.gebied, project.trace, projecten.lees_data(project_id)
-        )
+        tekst = export.maak_kml(project.naam, project.gebied, project.trace, alle_data(project_id))
         kop = {"Content-Disposition": f'attachment; filename="{export.bestandsnaam(project.naam)}"'}
         return Response(tekst, media_type="application/vnd.google-earth.kml+xml", headers=kop)
 

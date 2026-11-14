@@ -960,6 +960,7 @@ function tekenZicht() {
   for (const leiding of tekenvolgorde()) tekenLeiding(ctx, leiding);
   tekenMaatlijnen(ctx);
   tekenSpook(ctx);
+  tekenKlic(ctx);
   tekenOntwerpdiepte(ctx);
   tekenLinialen(ctx);
 }
@@ -969,6 +970,7 @@ function tekenZicht() {
 async function laadProfiel(s) {
   const t = trace();
   const vraag = new URLSearchParams({ punten: t.punten.map((p) => p.join(",")).join(";"), s });
+  if (projecten.open) vraag.set("project_id", projecten.open.id);
   const profiel = await api(`/api/profiel?${vraag}`);
   staat.s = s;
   staat.profiel = profiel;
@@ -1451,6 +1453,7 @@ const LEIDING_DIEPTE_M = 1.2;
 
 function blokTraceToevoegen() {
   const lengte = blokWeergave.zetTrace(staat.trace.rd, staat.analyse?.profiel ?? LEIDING_DIEPTE_M);
+  blokWeergave.zetLeidingen(klicLeidingen());
   const heeft = lengte > 0;
   for (const id of ["blok-volg", "blok-loop", "blok-positie", "blok-meter"]) $(id).hidden = !heeft;
   $("blok-positie").max = Math.floor(lengte);
@@ -1511,6 +1514,11 @@ async function snijStukUit(bbox) {
 function bindBlok() {
   bindBlokTrace();
   $("tab-blok").addEventListener("click", openBlok);
+  $("blok-doorzicht").addEventListener("click", (e) => {
+    const aan = e.currentTarget.getAttribute("aria-pressed") !== "true";
+    e.currentTarget.setAttribute("aria-pressed", aan);
+    blokWeergave.zetDoorzicht(aan);
+  });
   $("blok-snijd").addEventListener("click", () => {
     if (blokStaat.kiezen) {
       blokWeergave.annuleerKeuze();
@@ -1547,6 +1555,7 @@ async function start() {
   $("tab-overzicht").addEventListener("click", () => zetWeergave("overzicht"));
   $("tab-zicht").addEventListener("click", openZicht);
   bindBlok();
+  bindEigenData();
   new ResizeObserver(() => (staat.weergave === "zicht" ? tekenZicht() : kaartObj?.resize())).observe($("vlak"));
   $("balk-info").textContent = OVERZICHT_INFO;
   try {
@@ -1588,7 +1597,7 @@ function bindMenus() {
 
 const NEDERLAND_GRENS = [[2.0, 50.3], [8.4, 54.0]];
 const projecten = { lijst: [], open: null, grens3857: null, data: null };
-const DATA_KLEUREN = { natuur: "#7fb069", erfgoed: "#b07fd0", grondwater: "#4aa3df" };
+const DATA_KLEUREN = { natuur: "#7fb069", erfgoed: "#b07fd0", grondwater: "#4aa3df", klic: "#c80000", proefsleuf: "#ffffff" };
 
 function middenVan(ring) {
   const lon = ring.reduce((som, p) => som + p[0], 0) / ring.length;
@@ -1629,7 +1638,8 @@ function voegProjectlagenToe() {
     id: "projecten-rand", type: "line", source: "projecten", minzoom: 9, filter: ["==", "$type", "Polygon"],
     paint: { "line-color": "#e5ddc7", "line-width": 2 },
   }, onder);
-  const kleur = ["match", ["get", "categorie"], ...Object.entries(DATA_KLEUREN).flat(), "#e5ddc7"];
+  const perCategorie = ["match", ["get", "categorie"], ...Object.entries(DATA_KLEUREN).flat(), "#e5ddc7"];
+  const kleur = ["coalesce", ["get", "kleur"], perCategorie]; // KLIC-leidingen hebben een eigen kleur per thema
   kaartObj.addLayer({
     id: "data-vlak", type: "fill", source: "projectdata", filter: ["==", "$type", "Polygon"],
     paint: { "fill-color": kleur, "fill-opacity": 0.3 },
@@ -1861,6 +1871,7 @@ async function laadProjectdata(vernieuw) {
     bronFilter();
     lijstVullen($("data-punten"), data.aandachtspunten.map((p) => `${p.titel}: ${p.tekst}`));
     lijstVullen($("data-volgt"), data.nog_te_koppelen);
+    toonEigenData();
   } catch (fout) {
     $("data-bronnen").textContent = "";
     toon(fout.message);
