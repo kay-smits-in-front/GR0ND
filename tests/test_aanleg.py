@@ -93,3 +93,18 @@ def test_duur_en_grondverzet_met_een_boring():
     assert aanleg.boorstukken(100, instelling) == [(20, 100)]  # overlap wordt één boring
     assert aanleg.duur_uren(100, instelling) == pytest.approx(20 / 10 + 80 / 40)
     assert aanleg.grondverzet_m3(100, instelling) == pytest.approx(20 * 0.5 * 1.3)
+
+
+def test_kabelcatalogus_heeft_unieke_ids_en_redelijke_maten():
+    assert len(aanleg.KABEL_PER_ID) == len(aanleg.KABELS)
+    assert all(10 < k.diameter_mm < 200 and 0.5 <= k.dekking_m <= 1 for k in aanleg.KABELS)
+
+
+def test_standaard_diepte_is_dekking_plus_halve_diameter():
+    ls = aanleg.KABEL_PER_ID["ls4x150v"]
+    assert aanleg.standaard_diepte(ls) == 0.65  # 0,6 m dekking + 27 mm, afgerond op 5 cm
+
+
+def test_onbekende_kabel_wordt_geweigerd():
+    with pytest.raises(ValueError):
+        Aanleg(wijze=Wijze.ONTGRAVEN, kabel="bestaat-niet")

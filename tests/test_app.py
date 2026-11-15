@@ -177,3 +177,9 @@ def test_api_aanleg_geojson_is_een_download(monkeypatch) -> None:
 def test_api_aandacht_weigert_te_lang_trace() -> None:
     vraag = {"punten": [[0, 0], [9000, 0]], "aanleg": {"wijze": "ontgraven"}}
     assert TestClient(maak_app(DEMO)).post("/api/aandacht", json=vraag).status_code == 400
+
+
+def test_api_kabels_geeft_catalogus_met_standaard_diepte() -> None:
+    kabels = TestClient(maak_app(DEMO)).get("/api/kabels").json()
+    ls = next(k for k in kabels if k["id"] == "ls4x150v")
+    assert ls["diameter_mm"] == 53.8 and ls["diepte"] == 0.65

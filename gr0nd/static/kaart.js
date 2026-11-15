@@ -555,10 +555,12 @@ const AANLEG_VELDEN = {
   wijze: "aanleg-wijze", diepte: "aanleg-diepte", intrede_graden: "aanleg-intrede",
   uittrede_graden: "aanleg-uittrede", sleuf_breedte: "aanleg-breedte", snelheid_m_per_uur: "aanleg-snelheid",
   boor_diepte: "aanleg-boordiepte", boor_snelheid_m_per_uur: "aanleg-boorsnelheid",
+  kabel: "aanleg-kabel", aantal: "aanleg-aantal",
 };
+const TEKST_VELDEN = new Set(["wijze", "kabel"]);
 
 function leesAanleg() {
-  const velden = Object.entries(AANLEG_VELDEN).map(([sleutel, id]) => [sleutel, sleutel === "wijze" ? $(id).value : Number($(id).value)]);
+  const velden = Object.entries(AANLEG_VELDEN).map(([sleutel, id]) => [sleutel, TEKST_VELDEN.has(sleutel) ? $(id).value : Number($(id).value)]);
   return { ...Object.fromEntries(velden), boringen: staat.boringen };
 }
 
@@ -566,6 +568,7 @@ function zetAanlegVelden(aanleg) {
   for (const [sleutel, id] of Object.entries(AANLEG_VELDEN)) if (aanleg?.[sleutel] != null) $(id).value = aanleg[sleutel];
   staat.boringen = aanleg?.boringen?.map((b) => [...b]) ?? [];
   toonWijzeVelden();
+  kiesKabel(false);
 }
 
 /* Alleen de velden die bij de gekozen wijze horen. */
@@ -597,6 +600,8 @@ async function blokTraceToevoegen() {
   }
   toonAanleg(staat.aanleg);
   toonBoringen();
+  toonAandacht();
+  toonBoorPionnenOpKaart();
   const heeft = lengte > 0;
   for (const id of ["blok-volg", "blok-loop", "blok-positie", "blok-meter"]) $(id).hidden = !heeft;
   $("blok-positie").max = Math.floor(lengte);
@@ -611,7 +616,7 @@ function uitkomstRegel(term, waarde) {
 }
 
 function toonAanleg(aanleg) {
-  for (const id of ["aanleg-start", "aanleg-export", "aanleg-plaats-boring"]) $(id).disabled = !aanleg;
+  for (const id of ["aanleg-start", "aanleg-export", "aanleg-plaats-boring", "aanleg-voeg-boring"]) $(id).disabled = !aanleg;
   if (!aanleg) {
     $("aanleg-uitkomst").replaceChildren(...uitkomstRegel("Tracé", "Teken een tracé in de wereld."));
     return;
@@ -650,6 +655,31 @@ function toonBoringen() {
   const voorstellen = (staat.aandachtData?.voorstel_boringen ?? []).filter(([a, b]) => !staat.boringen.some(([c, d]) => c <= a && d >= b));
   $("aanleg-voorstellen").replaceChildren(...voorstellen.map((stuk) => boringRegel(stuk, [knop("Neem over", () => neemBoringOver(stuk))])));
   $("aanleg-voorstellen-kop").hidden = !voorstellen.length;
+}
+
+/* Boring met de hand: begin (m langs het tracé) en lengte. */
+function voegBoringToe() {
+  const [begin, lengte] = [Number($("boring-begin").value), Number($("boring-lengte").value)];
+  const totaal = staat.aanleg?.lengte ?? 0;
+  if (!(begin >= 0 && begin < totaal)) return toon(`Het begin moet tussen 0 en ${nl(totaal, 0)} m liggen.`);
+  if (!(lengte >= 2)) return toon("Een boring moet minstens 2 m lang zijn.");
+  neemBoringOver([begin, Math.min(begin + lengte, totaal)]);
+}
+
+/* Pionnen op de overzichtskaart bij begin en eind van elke boring. */
+async function toonBoorPionnenOpKaart() {
+  for (const pion of staat.pionnen ?? []) pion.remove();
+  staat.pionnen = [];
+  if (!staat.aanleg || !kaartObj) return;
+  const plekken = staat.aanleg.boorstukken.flatMap(([a, b]) => [[a, "Begin boring", "#ffd23f"], [b, "Eind boring", "#3ddc84"]]);
+  const lonlat = await Promise.all(plekken.map(([s]) => {
+    const [x, y] = blokWeergave.plekLangs(staat.aanleg.profiel, s);
+    return api(`/api/wgs84?x=${x}&y=${y}`);
+  }));
+  staat.pionnen = plekken.map(([s, naam, kleur], i) => new maplibregl.Marker({ color: kleur })
+    .setLngLat([lonlat[i].lon, lonlat[i].lat])
+    .setPopup(new maplibregl.Popup({ offset: 24 }).setText(`${naam} op ${nl(s, 0)} m`))
+    .addTo(kaartObj));
 }
 
 function neemBoringOver(stuk) {
@@ -716,10 +746,42 @@ function aandachtRegel(p) {
   return regel;
 }
 
+/* Pionnen bij begin en eind van elke boring, als vaste labels in de wereld. */
+function boorPionnen() {
+  if (!staat.aanleg) return [];
+  return staat.aanleg.boorstukken.flatMap(([a, b]) => {
+    const info = `Boring van ${nl(a, 0)} tot ${nl(b, 0)} m (${nl(b - a, 0)} m)`;
+    return [[a, "Begin boring"], [b, "Eind boring"]].map(([s, naam]) => {
+      const [x, y] = blokWeergave.plekLangs(staat.aanleg.profiel, s);
+      return { soort: "boring", titel: `${naam} · ${nl(s, 0)} m`, tekst: info, bron: "Jouw keuze", x, y, s, vast: true };
+    });
+  });
+}
+
+/* De algemene regels (KLIC, explosieven, bodemonderzoek, broedseizoen…) samen als één melding die
+   even boven het tracé hangt: na 20 s verdwijnt hij vanzelf; in de lijst blijven ze staan. */
+function algemeneMelding(data) {
+  const regels = data.punten.filter((p) => p.algemeen);
+  if (!regels.length || staat.weggeklikt.has("algemeen") || !staat.aanleg) return [];
+  if (!staat.algemeenTimer) {
+    staat.algemeenTimer = setTimeout(() => {
+      staat.weggeklikt.add("algemeen");
+      toonAandacht();
+    }, 20000);
+  }
+  const [x, y] = blokWeergave.plekLangs(staat.aanleg.profiel, staat.aanleg.lengte / 2);
+  const tekst = regels.map((p) => `• ${p.titel}: ${p.tekst}`).join("\n");
+  return [{ soort: "regels", titel: "Let op bij dit tracé", tekst, bron: "GR0ND regels", x, y, s: 0, sleutel: "algemeen", open: true }];
+}
+
 function toonAandacht() {
   const data = staat.aandachtData;
   $("aandacht-paneel").hidden = !data;
-  if (!data) return blokWeergave?.zetAandacht([], () => {});
+  const sluit = (p) => {
+    staat.weggeklikt.add(p.sleutel ?? aandachtSleutel(p));
+    toonAandacht();
+  };
+  if (!data) return blokWeergave?.zetAandacht(boorPionnen(), sluit);
   const aantal = (soort) => data.punten.filter((p) => p.soort === soort).length;
   $("aandacht-filters").replaceChildren(
     ...Object.entries(AANDACHT_SOORTEN).filter(([soort]) => aantal(soort)).map(([soort, naam]) => aandachtFilter(soort, naam, aantal(soort))),
@@ -727,10 +789,7 @@ function toonAandacht() {
   const zichtbaar = data.punten.filter((p) => !staat.aandachtUit.has(p.soort));
   $("aandacht-lijst").replaceChildren(...zichtbaar.map(aandachtRegel));
   const popups = zichtbaar.filter((p) => !p.algemeen && !staat.weggeklikt.has(aandachtSleutel(p)));
-  blokWeergave?.zetAandacht(popups, (p) => {
-    staat.weggeklikt.add(aandachtSleutel(p));
-    toonAandacht();
-  });
+  blokWeergave?.zetAandacht([...boorPionnen(), ...algemeneMelding(data), ...popups], sluit);
 }
 
 /* ---------- animatie en export ---------- */
@@ -769,7 +828,39 @@ function bindAanleg() {
   $("aanleg-start").addEventListener("click", startAanleg);
   $("aanleg-export").addEventListener("click", exporteerTrace);
   $("aanleg-plaats-boring").addEventListener("click", plaatsBoring);
+  $("aanleg-voeg-boring").addEventListener("click", voegBoringToe);
+  $("aanleg-kabel").addEventListener("change", () => kiesKabel(true));
   toonWijzeVelden();
+  laadKabels();
+}
+
+/* De kabelcatalogus in de keuzelijst, per groep. */
+async function laadKabels() {
+  try {
+    staat.kabels = await api("/api/kabels");
+  } catch (fout) {
+    return toon(fout.message);
+  }
+  const groepen = Map.groupBy(staat.kabels, (k) => k.groep);
+  $("aanleg-kabel").replaceChildren(...[...groepen].map(([groep, kabels]) => {
+    const optgroup = Object.assign(document.createElement("optgroup"), { label: groep });
+    optgroup.append(...kabels.map((k) => new Option(`${k.naam} (Ø ${nl(k.diameter_mm, 1)} mm)`, k.id)));
+    return optgroup;
+  }));
+  $("aanleg-kabel").value = "ms20_240";
+  kiesKabel(false);
+}
+
+/* Bij een andere kabel: standaarddiepte en gebruikelijk aantal overnemen, en tonen wat het is. */
+function kiesKabel(bijwerken) {
+  const kabel = staat.kabels?.find((k) => k.id === $("aanleg-kabel").value);
+  if (!kabel) return;
+  if (bijwerken) {
+    if ($("aanleg-wijze").value === "ontgraven") $("aanleg-diepte").value = kabel.diepte;
+    $("aanleg-aantal").value = kabel.aantal;
+  }
+  $("aanleg-kabel-info").textContent = `${kabel.groep}. Ø ${nl(kabel.diameter_mm, 1)} mm, standaarddekking ${nl(kabel.dekking_m * 100, 0)} cm (hart op ${nl(kabel.diepte, 2)} m). Bron: ${kabel.bron}.`;
+  if (bijwerken) blokTraceToevoegen();
 }
 
 /* Tracé getekend in het blok: bewaar het als het tracé van het project (RD en lengte/breedte). */
@@ -780,6 +871,8 @@ async function blokTraceGetekend(rd) {
     staat.trace = { ll: ll.map((p) => [p.lon, p.lat]), rd, tekenen: false };
     staat.boringen = [];
     staat.weggeklikt = new Set();
+    clearTimeout(staat.algemeenTimer);
+    staat.algemeenTimer = null;
     traceVeranderd();
     await Promise.all([blokTraceToevoegen(), haalAandacht()]);
   } catch (fout) {

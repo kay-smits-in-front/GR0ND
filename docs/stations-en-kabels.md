@@ -66,3 +66,20 @@ Eén tabel `asset_typen` met: soort (station of kabel), naam, spanningsniveau, v
 ## Verzadiging
 
 De derde onderzoeksronde leverde vooral herhaling en kleine details op. Wat nog open is (de nummering van de huisjes, kabelkleuren, echte foto's) staat niet in publiek vindbare bronnen die ik kon bereiken. Een kabelcatalogus van een fabrikant (Prysmian, TKH) of een netbeheerder zou die gaten dichten. Als je zo'n document hebt, kun je het hier toevoegen.
+
+## Kabelcatalogus in GR0ND (15 nov 2026)
+
+In het Aanleg-paneel kiest de engineer de kabel. Bron per type staat in `gr0nd/aanleg.py` (`KABELS`).
+
+| Groep | Type | Buitendiameter | Bron |
+|---|---|---|---|
+| LS 0,6/1 kV | V-VMvKhsas 4×150 Al | 53,8 mm | [TKF](https://www.tkf.nl/nl/187052) |
+| LS 0,6/1 kV | VG-YMvKas 4×150 Al | 48 mm | [Cablepartners](https://www.cablepartners.nl/vg-ymvkas-4x150-45-mm-alu-0-6-1-kv-dca-s2-d2-a3-amasd2811043) |
+| MS 6/10 kV | XLPE eenader Al 150 / 240 / 400 / 630 | 31 / 36 / 41 / 49 mm | datasheet, zie boven |
+| MS 6/10 kV | 3×150 Cu drieaderig | ca. 85 mm | eerder onderzoek, indicatief |
+| MS 12/20 kV | YMeKrvaslqwd 1×95 / 150 / 240 / 400 / 630 Al | 32,7 / 35 / 39,1 / 43,4 / 51,3 mm | [TKF 12/20 kV](https://www.tkf.nl/en/4036-1220-kv) |
+| Glasvezel | HDPE-buis 40 / 50 mm | 40 / 50 mm | leverancierscatalogi (o.a. glasvezel.nl, Netceed) |
+| Mantelbuis | Ø 110 / 125 (staal) / 160 mm | idem | KPN-overzicht, zie boven |
+
+Standaarddiepte = Stedin-dekking (LS 60 cm, MS en data 80 cm) plus halve diameter. Eenaderige MS ligt
+standaard met 3 kabels (één circuit). Niet gevonden en dus niet opgenomen: LS 4×50 en 4×95 met diameter.

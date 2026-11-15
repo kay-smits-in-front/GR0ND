@@ -132,6 +132,7 @@ def bereken_aanleg(paren: list[tuple[float, float]], instelling: aanleg.Aanleg) 
         "duur_uren": round(aanleg.duur_uren(lengte, instelling), 1),
         "grondverzet_m3": round(aanleg.grondverzet_m3(lengte, instelling), 1),
         "boorstukken": aanleg.boorstukken(lengte, instelling),
+        "kabeltype": vars(aanleg.KABEL_PER_ID[instelling.kabel]),
         "profiel": aanleg.profiel(paren, instelling),
         "kruisingen": aanleg.kruisingen(paren, instelling, net["lagen"], soorten),
         "min_tussenruimte": aanleg.MIN_TUSSENRUIMTE_M,
@@ -251,6 +252,11 @@ def maak_app(settings: Settings | None = None) -> FastAPI:
         if max(x1 - x0, y1 - y0) > wereld.MAX_ZIJDE_M:
             raise HTTPException(status_code=400, detail="Het gebied is te groot voor de netten.")
         return netten.haal_netten((x0, y0, x1, y1))
+
+    @app.get("/api/kabels")
+    def kabeltypen(_: Ingelogd) -> list[dict]:
+        """De kabels en buizen die in een tracé gelegd kunnen worden, met maat en bron."""
+        return [vars(k) | {"diepte": aanleg.standaard_diepte(k)} for k in aanleg.KABELS]
 
     @app.post("/api/aanleg")
     def aanleg_van_trace(_: Ingelogd, invoer: AanlegVraag) -> dict:

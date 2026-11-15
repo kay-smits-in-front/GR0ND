@@ -751,3 +751,13 @@ a.knop:hover {
     max-height: 35%;
   }
 }
+
+.kabel-info {
+  margin: 4px 0 8px;
+}
+
+.label span {
+  white-space: pre-line;
+}
+
+.soort-boring { --soort: #ffd23f; }

@@ -67,6 +67,12 @@ AANDACHTSPUNTEN = (
         "categorie": "explosieven",
     },
     {
+        "titel": "Bodemonderzoek",
+        "tekst": "Bekijk BRO-boringen en sonderingen; bij verdenking op vervuiling is milieukundig "
+        "bodemonderzoek nodig voor het graven.",
+        "categorie": "grond",
+    },
+    {
         "titel": "KLIC",
         "tekst": "Altijd een graafmelding (KLIC) vóór het graven; de levering is beperkt geldig.",
         "categorie": "kabels",

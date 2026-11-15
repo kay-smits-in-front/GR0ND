@@ -100,6 +100,13 @@
         <aside id="aanleg-paneel" class="aanleg-paneel" aria-label="Aanleg van het tracé" hidden>
           <h3>Aanleg</h3>
           <div class="velden">
+            <label for="aanleg-kabel">Kabel</label>
+            <select id="aanleg-kabel"></select>
+            <label for="aanleg-aantal">Aantal kabels</label>
+            <input id="aanleg-aantal" type="number" min="1" max="12" step="1" value="3" />
+          </div>
+          <p id="aanleg-kabel-info" class="zacht kabel-info"></p>
+          <div class="velden">
             <label for="aanleg-wijze">Wijze</label>
             <select id="aanleg-wijze">
               <option value="ontgraven">Graven, boren waar gekozen</option>
@@ -123,9 +130,20 @@
           <div data-voor="ontgraven">
             <h4>Boringen</h4>
             <ul id="aanleg-boringen" class="boringen"></ul>
-            <h4 id="aanleg-voorstellen-kop" hidden>Voorgesteld (water, rijbaan)</h4>
-            <ul id="aanleg-voorstellen" class="boringen"></ul>
-            <button id="aanleg-plaats-boring" type="button" disabled>Plaats boring</button>
+            <div class="velden">
+              <label for="boring-begin">Begin (m langs tracé)</label>
+              <input id="boring-begin" type="number" min="0" step="1" value="0" />
+              <label for="boring-lengte">Lengte (m)</label>
+              <input id="boring-lengte" type="number" min="2" step="1" value="30" />
+            </div>
+            <div class="knoppen">
+              <button id="aanleg-voeg-boring" type="button" disabled>Voeg boring toe</button>
+              <button id="aanleg-plaats-boring" type="button" disabled title="Klik begin en eind op het tracé">Klik op tracé</button>
+            </div>
+            <details id="aanleg-voorstellen-kop" hidden>
+              <summary>Voorstellen van GR0ND</summary>
+              <ul id="aanleg-voorstellen" class="boringen"></ul>
+            </details>
           </div>
           <dl id="aanleg-uitkomst" class="uitkomst"><dt>Tracé</dt><dd>Teken een tracé in de wereld.</dd></dl>
           <div class="knoppen">

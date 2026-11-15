@@ -14,9 +14,10 @@ const DAK_PLAT = "#cfc8bb";
 const KROONKLEUREN = ["#4f8a3c", "#5c9a44", "#3f7a35", "#6aa64f"];
 const LUCHTFOTO = "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0";
 const MAX_LABELS = 12;
+const LABEL_BOVEN_PX = 110; // onder de werkbalk van het blok
 const DETAIL_M = 160; // scherpe luchtfoto (2048 px = 8 cm per pixel) rond waar je kijkt
 const DETAIL_AFSTAND_M = 350; // dichterbij dan dit wordt de detailtegel geladen
-const VOORRANG = { obstakel: 0, kabels: 1, natuur: 2, eigendom: 3, grond: 4, perceel: 5 }; // welk label wint bij overlap
+const VOORRANG = { boring: -2, regels: -1, obstakel: 0, kabels: 1, natuur: 2, eigendom: 3, grond: 4, perceel: 5 }; // welk label wint bij overlap
 const BLOKJE_M = 0.5; // grondblokjes bij het graven, zoals de voxels van GeoTOP
 const MAX_BLOKJES = 40000;
 const AANLEG_SPEELDUUR_MS = 24000; // de hele aanleg in beeld, de klok toont de echte werkuren
@@ -141,6 +142,19 @@ function bemonster(profiel, stap) {
     s += lengte;
   }
   return uit;
+}
+
+/* Pion zoals op een kaart: een punt in de grond met een bol erop, op de plek `voet`. */
+function bouwPion(voet, kleur) {
+  const materiaal = new THREE.MeshStandardMaterial({ color: kleur, emissive: kleur, emissiveIntensity: 0.35 });
+  const punt = new THREE.Mesh(new THREE.ConeGeometry(0.7, 3, 16).rotateX(Math.PI), materiaal);
+  punt.position.copy(voet).setY(voet.y + 1.5);
+  const kop = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), materiaal);
+  kop.position.copy(voet).setY(voet.y + 3.4);
+  const pion = new THREE.Group();
+  pion.add(punt, kop);
+  pion.traverse((o) => (o.castShadow = true));
+  return pion;
 }
 
 /* Splits punten (met s) in stukken zonder gat groter dan `gat` meter. */
@@ -634,7 +648,20 @@ export class BlokWeergave {
     const leiding = aanleg.profiel.map(([x, y, d]) => this.naarScene(x, y, this.hoogte(x, y) - d));
     const maaiveld = aanleg.profiel.map(([x, y]) => this.naarScene(x, y, this.hoogte(x, y) + 0.2));
     this.trace = new THREE.Group();
-    this.trace.add(bouwBuis(leiding, 0.25, "#ff5a3c"));
+    // de gekozen kabels naast elkaar, op ware dikte (minimaal 6 cm, anders van veraf onzichtbaar)
+    const kabel = aanleg.kabeltype;
+    const straal = Math.max(kabel.diameter_mm / 2000, 0.06);
+    const tussen = Math.max(kabel.diameter_mm / 1000 * 1.2, straal * 2.4);
+    for (let k = 0; k < aanleg.aantal; k++) {
+      const opzij = (k - (aanleg.aantal - 1) / 2) * tussen;
+      const lijn = aanleg.profiel.map(([x, y, d], i) => {
+        const [[ax, ay], [bx, by]] = [aanleg.profiel[Math.max(i - 1, 0)], aanleg.profiel[Math.min(i + 1, aanleg.profiel.length - 1)]];
+        const lengte = Math.hypot(bx - ax, by - ay) || 1;
+        const [nx, ny] = [-(by - ay) / lengte, (bx - ax) / lengte];
+        return this.naarScene(x + nx * opzij, y + ny * opzij, this.hoogte(x, y) - d);
+      });
+      this.trace.add(bouwBuis(lijn, straal, kabel.kleur));
+    }
     // gegraven stukken: symbolisch open sleuf (donker) met een grondwal ernaast
     const punten = bemonster(aanleg.profiel, 1).filter((p) => !geboord(p.s));
     const hoogte = (x, y) => this.hoogte(x, y);
@@ -645,16 +672,11 @@ export class BlokWeergave {
       const wal = stuk.map((p) => ({ ...p, x: p.x + p.nx * (aanleg.sleuf_breedte / 2 + 0.6), y: p.y + p.ny * (aanleg.sleuf_breedte / 2 + 0.6) }));
       this.trace.add(bouwStrook(wal, 0.9, (x, y) => this.hoogte(x, y) + 0.25, scene, GROND.dicht));
     }
-    // geboorde stukken: vlaggen bij intrede en uittrede, en de boorlijn
+    // geboorde stukken: een pion bij begin (geel) en eind (groen) van elke boring
     for (const [a, b] of aanleg.boorstukken) {
-      for (const [s, naam, kleur] of [[a, "Intrede boring", "#ffd23f"], [b, "Uittrede boring", "#3ddc84"]]) {
+      for (const [s, kleur] of [[a, "#ffd23f"], [b, "#3ddc84"]]) {
         const p = this.plekLangs(aanleg.profiel, s);
-        const voet = this.naarScene(p[0], p[1], this.hoogte(p[0], p[1]));
-        const paal = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 4, 6), new THREE.MeshStandardMaterial({ color: "#eeeeee" }));
-        paal.position.copy(voet).setY(voet.y + 2);
-        const vlag = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.7, 0.05), new THREE.MeshStandardMaterial({ color: kleur, emissive: kleur, emissiveIntensity: 0.4 }));
-        vlag.position.copy(voet).setY(voet.y + 3.6).setX(voet.x + 0.6);
-        this.trace.add(paal, vlag);
+        this.trace.add(bouwPion(this.naarScene(p[0], p[1], this.hoogte(p[0], p[1])), kleur));
       }
     }
     this.trace.add(bouwGordijn(maaiveld, leiding, "#e8a860"));
@@ -765,17 +787,17 @@ export class BlokWeergave {
     this.labels.replaceChildren();
     this.aandacht = punten.map((p) => {
       const el = document.createElement("div");
-      el.className = `label soort-${p.soort}`;
+      el.className = `label soort-${p.soort}${p.open ? " open" : ""}`;
       const knop = Object.assign(document.createElement("button"), { type: "button", className: "label-sluit", textContent: "✕", title: "Wegklikken" });
       knop.setAttribute("aria-label", `${p.titel} wegklikken`);
       knop.addEventListener("click", () => sluit(p));
       // compact: alleen de titel; klik voor uitleg en bron
       const kop = Object.assign(document.createElement("button"), { type: "button", className: "label-kop", textContent: p.titel });
-      kop.setAttribute("aria-expanded", "false");
+      kop.setAttribute("aria-expanded", String(!!p.open));
       kop.addEventListener("click", () => kop.setAttribute("aria-expanded", el.classList.toggle("open")));
       const tekst = Object.assign(document.createElement("span"), { textContent: p.tekst });
       const bron = Object.assign(document.createElement("small"), { textContent: p.bron });
-      el.append(knop, kop, tekst, bron);
+      el.append(...(p.vast ? [] : [knop]), kop, tekst, bron);
       this.labels.append(el);
       return { el, plek: this.naarScene(p.x, p.y, this.hoogte(p.x, p.y) + 2), voorrang: VOORRANG[p.soort] ?? 9 };
     }).sort((a, b) => a.voorrang - b.voorrang);
@@ -791,8 +813,10 @@ export class BlokWeergave {
     const bezet = [];
     for (const label of this.aandacht) {
       p.copy(label.plek).project(this.camera);
-      const [x, y] = [((p.x + 1) / 2) * b, ((1 - p.y) / 2) * h];
-      const vak = { x0: x - 90, x1: x + 90, y0: y - (label.el.classList.contains("open") ? 110 : 34), y1: y };
+      const hoogte = label.el.offsetHeight || 34;
+      // nooit onder de werkbalk bovenin: dan schuift het label omlaag tot het er net onder hangt
+      const [x, y] = [((p.x + 1) / 2) * b, Math.max(((1 - p.y) / 2) * h, LABEL_BOVEN_PX + hoogte)];
+      const vak = { x0: x - 110, x1: x + 110, y0: y - hoogte, y1: y };
       const vrij = !bezet.some((v) => vak.x0 < v.x1 && vak.x1 > v.x0 && vak.y0 < v.y1 && vak.y1 > v.y0);
       const zichtbaar = p.z < 1 && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05 && label.plek.distanceTo(this.camera.position) < ver && vrij && bezet.length < MAX_LABELS;
       label.el.hidden = !zichtbaar;

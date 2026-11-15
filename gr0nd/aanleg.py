@@ -5,15 +5,61 @@ Bronnen: Netbeheer Nederland (0,5 m tussenruimte), boring Heemstede (intrede 10�
 """
 
 import math
+from dataclasses import dataclass
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Punt = tuple[float, float]
 
 MIN_TUSSENRUIMTE_M = 0.5  # verticaal, bij kruisen met een bestaande kabel of leiding
 PROFIEL_STAP_M = 2.0
 SLEUF_EXTRA_M = 0.1  # de sleuf gaat iets dieper dan de kabel (zandbed)
+
+
+@dataclass(frozen=True)
+class KabelType:
+    """Een kabel of buis die de engineer in het tracé legt. Maten uit datasheets, indicatief."""
+
+    id: str
+    groep: str
+    naam: str
+    diameter_mm: float
+    dekking_m: float  # standaard gronddekking boven de kabel (Stedin-richtlijn)
+    aantal: int  # gebruikelijk aantal per tracé (eenaderige MS: 3 in driehoek)
+    kleur: str
+    bron: str
+
+
+TKF, MS_DS, KPN = "TKF-datasheet", "datasheet 6/10 kV eenader (eerder onderzoek)", "KPN-overzicht"
+LS, MS10, MS20 = "Laagspanning 0,6/1 kV", "Middenspanning 6/10 kV", "Middenspanning 12/20 kV"
+GV, BUIS = "Glasvezel", "Mantelbuis"
+ZWART, ROOD, GROEN, GRIJS = "#1d1d1f", "#c0392b", "#3a9a4a", "#7b8591"
+KABELS = (
+    KabelType("ls4x150v", LS, "V-VMvKhsas 4×150 Al", 53.8, 0.6, 1, ZWART, TKF),
+    KabelType("ls4x150y", LS, "VG-YMvKas 4×150 Al", 48.0, 0.6, 1, ZWART, "Cablepartners"),
+    KabelType("ms10_150", MS10, "XLPE 1×150 Al", 31.0, 0.8, 3, ROOD, MS_DS),
+    KabelType("ms10_240", MS10, "XLPE 1×240 Al", 36.0, 0.8, 3, ROOD, MS_DS),
+    KabelType("ms10_400", MS10, "XLPE 1×400 Al", 41.0, 0.8, 3, ROOD, MS_DS),
+    KabelType("ms10_630", MS10, "XLPE 1×630 Al", 49.0, 0.8, 3, ROOD, MS_DS),
+    KabelType("ms10_3x150", MS10, "3×150 Cu drieaderig", 85.0, 0.8, 1, ROOD, "eerder onderzoek"),
+    KabelType("ms20_95", MS20, "YMeKrvaslqwd 1×95 Al", 32.7, 0.8, 3, ROOD, TKF),
+    KabelType("ms20_150", MS20, "YMeKrvaslqwd 1×150 Al", 35.0, 0.8, 3, ROOD, TKF),
+    KabelType("ms20_240", MS20, "YMeKrvaslqwd 1×240 Al", 39.1, 0.8, 3, ROOD, TKF),
+    KabelType("ms20_400", MS20, "YMeKrvaslqwd 1×400 Al", 43.4, 0.8, 3, ROOD, TKF),
+    KabelType("ms20_630", MS20, "YMeKrvaslqwd 1×630 Al", 51.3, 0.8, 3, ROOD, TKF),
+    KabelType("gv40", GV, "HDPE-buis 40 mm", 40.0, 0.8, 1, GROEN, "leverancierscatalogi"),
+    KabelType("gv50", GV, "HDPE-buis 50 mm", 50.0, 0.8, 1, GROEN, "leverancierscatalogi"),
+    KabelType("buis110", BUIS, "Mantelbuis Ø 110 mm", 110.0, 0.8, 1, GRIJS, KPN),
+    KabelType("buis125", BUIS, "Stalen mantelbuis Ø 125 mm", 125.0, 0.8, 1, GRIJS, KPN),
+    KabelType("buis160", BUIS, "Mantelbuis Ø 160 mm", 160.0, 0.8, 1, GRIJS, KPN),
+)
+KABEL_PER_ID = {k.id: k for k in KABELS}
+
+
+def standaard_diepte(kabel: KabelType) -> float:
+    """Diepte van het hart van de kabel bij de standaarddekking, op 5 cm afgerond."""
+    return round((kabel.dekking_m + kabel.diameter_mm / 2000) * 20) / 20
 
 
 class Wijze(StrEnum):
@@ -40,6 +86,15 @@ class Aanleg(BaseModel):
     boringen: list[tuple[float, float]] = Field(default_factory=list, max_length=50)
     boor_diepte: float = Field(4.0, ge=0.5, le=40)
     boor_snelheid_m_per_uur: float = Field(20.0, gt=0, le=500)
+    kabel: str = "ms20_240"
+    aantal: int = Field(3, ge=1, le=12)
+
+    @field_validator("kabel")
+    @classmethod
+    def kabel_bestaat(cls, waarde: str) -> str:
+        if waarde not in KABEL_PER_ID:
+            raise ValueError("Onbekend kabeltype.")
+        return waarde
 
 
 def boorstukken(lengte: float, aanleg: Aanleg) -> list[tuple[float, float]]:
